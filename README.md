@@ -76,10 +76,12 @@ The default published ports are:
 - `NOVELS_HOST_PORT=8000`: direct novels API origin used by mobile clients.
 
 The frontend nginx container proxies `/oauth2`, `/public`, `/user`, `/admin`,
-`/novels`, and `/library` to the internal service names. It serves `/healthz`
-for container health checks and does not proxy `/actuator` or `/login`. Keeping
-the frontend and auth on separate origins preserves the SPA `/login` route and
-the auth service's hosted `/login` form.
+`/novels`, `/library`, and `/manuscripts` to the internal service names. It
+serves `/healthz` for container health checks and does not proxy `/actuator` or
+`/login`. Keeping the frontend and auth on separate origins preserves the SPA
+`/login` route and the auth service's hosted `/login` form. The manuscript UI
+lives under `/writing/manuscripts`, so direct browser loads do not collide with
+the proxied API prefix.
 
 ### Frontend runtime configuration
 
@@ -154,7 +156,8 @@ volume backup process.
 
    The frontend container installs its local Node dependencies on startup and
    proxies `/oauth2`, `/public`, `/user`, `/admin`, and `/actuator` to
-   `auth-api:8080`, and `/novels` and `/library` to `novels-api:8000`.
+   `auth-api:8080`, and `/novels`, `/library`, and `/manuscripts` to
+   `novels-api:8000`.
 
 ## Local development configuration
 
