@@ -6,8 +6,9 @@ provisioning.
 
 ## Services
 
-- **MySQL** (`mysql`): Database used by auth-api in this local stack. The
-  MySQL-backed novels composition also uses this schema.
+- **MySQL** (`mysql`, container `albedo-mysql`): Shared database server for the
+  local stack. Auth data uses the `auth` schema and novel metadata uses the
+  separate `novels` schema.
 - **Auth API** (`auth-api`): Java Spring Boot authentication service.
 - **Novels API** (`novels-api`): Local FastAPI server built from
   `../backend/novels`.
@@ -51,12 +52,16 @@ provisioning.
 ### MySQL
 
 - `MYSQL_ROOT_PASSWORD`: Root password for MySQL.
-- `MYSQL_DATABASE`: Database created at startup.
+- `MYSQL_DATABASE`: Auth schema created by the MySQL image at startup (default
+  `auth`).
+- `NOVELS_MYSQL_DATABASE`: Separate schema used by novels-api on the same
+  server (default `novels`). The novels service creates the schema and its
+  tables at startup if they do not exist.
 
 Compose stores the MySQL data directory in the named `mysql-data` volume, so
-database contents survive container replacement, image upgrades, and normal
-`docker compose stop` / `docker compose start` or `docker compose down`
-operations. Only remove this volume intentionally with
+both the `auth` and `novels` schemas survive container replacement, image
+upgrades, and normal `docker compose stop` / `docker compose start` or
+`docker compose down` operations. Only remove this volume intentionally with
 `docker compose down --volumes` or by deleting the volume directly.
 
 If an existing stack started before the named volume was added, its data is in
@@ -65,8 +70,8 @@ recreating the container:
 
 ```bash
 # Run from this directory while the existing stack is running.
-docker exec auth-mysql sh -c \
-  'exec mysqldump --user=root --password="$MYSQL_ROOT_PASSWORD" --single-transaction "$MYSQL_DATABASE"' \
+docker exec albedo-mysql sh -c \
+  'exec mysqldump --user=root --password="$MYSQL_ROOT_PASSWORD" --single-transaction --databases "$MYSQL_DATABASE" "$NOVELS_MYSQL_DATABASE"' \
   > mysql-backup.sql
 
 docker compose down
@@ -74,8 +79,8 @@ docker compose up -d mysql
 
 # Wait until `docker compose ps` reports that MySQL is healthy.
 
-docker exec -i auth-mysql sh -c \
-  'exec mysql --user=root --password="$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"' \
+docker exec -i albedo-mysql sh -c \
+  'exec mysql --user=root --password="$MYSQL_ROOT_PASSWORD"' \
   < mysql-backup.sql
 
 docker compose up -d
@@ -119,6 +124,9 @@ same machine.
   settings. `AUTH_ISSUER` must match the public `iss` claim in access tokens,
   and `AUTH_AUDIENCE` must match the client audience (`albedo-client` for the
   web flow). `AUTH_JWKS_URL` uses the internal `auth-api` service name.
+- Compose sets `NOVELS_DB_URL` to the `novels` schema on the shared MySQL
+  server. Novel metadata, library favorites, and chapter metadata are loaded
+  and stored through the SQLAlchemy repositories.
 - `NOVELS_CHAPTER_CONTENT_DIR`: Container directory for chapter version files.
   Compose mounts the named `novels-chapter-content` volume there, so local
   chapter bodies survive novels-api container replacement. Remove the data
@@ -157,12 +165,11 @@ even when the emulator reaches the service through `10.0.2.2`. If
   development-only placeholder credentials. Replace `MYSQL_ROOT_PASSWORD`,
   `SPRING_DATASOURCE_PASSWORD`, and `APP_AUTH_CLIENT_SECRET` before exposing the
   stack beyond this machine, and never commit the populated `.env` file.
-- The local novels runner currently uses seeded novel data and in-memory
-  metadata repositories. The adapter also rebuilds the novel repository per
-  request, so a newly created draft is not visible to a following request;
-  seeded novel reads work. Its chapter bodies use the named chapter-content
-  volume, and restarting the container resets in-memory library and chapter
-  metadata state.
+- Compose runs novels-api with `NOVELS_DB_URL` configured, so it starts with an
+  empty `novels` schema when no books have been created. Created novels,
+  favorites, and chapter metadata persist in `mysql-data`; chapter bodies
+  persist separately in `novels-chapter-content`. Direct novels runs without
+  `NOVELS_DB_URL` retain the in-memory composition.
 - This stack does not provision an AWS S3 bucket or Lambda execution role. The
   Lambda composition uses S3 for chapter content; this Compose stack uses the
   filesystem-backed adapter on the named local volume.
