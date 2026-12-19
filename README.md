@@ -88,13 +88,18 @@ prefix and keeps the query string:
 | Browser path | Upstream | Upstream path |
 | --- | --- | --- |
 | `/api/oauth2/...`, `/api/public/...`, `/api/user/...`, `/api/admin/...` | `auth-api:8080` | path without `/api` |
-| `/api/novels...`, `/api/library...`, `/api/manuscripts...`, `/api/genres...`, `/api/moderation...` | `novels-api:8000` | path without `/api` |
+| `/api/novels...`, `/api/library...`, `/api/manuscripts...`, `/api/genres...`, `/api/moderation...`, `/api/covers...` | `novels-api:8000` | path without `/api`; request bodies up to 3 MiB |
 | any other `/api/...` | none | `404` |
 | `/healthz` | nginx | `200 ok` |
 | everything else | SPA | file or `index.html` |
 
 The first segment after `/api/` must match exactly, so `/api/novelsx` and
-`/api/user-foo` return 404. No unprefixed API path is proxied: page routes such
+`/api/user-foo` return 404. Nginx keeps its 1 MiB default body limit except on
+novels routes, which allow 3 MiB for raw cover image uploads (capped at 2 MiB
+by the service) and long chapter text. Novels response headers such as the
+cover images' `Cache-Control`, `Content-Security-Policy`,
+`X-Content-Type-Options`, and `Cross-Origin-Resource-Policy` pass through
+unchanged. No unprefixed API path is proxied: page routes such
 as `/library`, `/novels/<id>`, and `/admin/requests` always load the app on
 reload. `/actuator` and `/login` are not proxied. Native clients and the auth
 service's hosted login, authorize, and redirect flows use the direct auth
