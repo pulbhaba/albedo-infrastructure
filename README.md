@@ -88,7 +88,7 @@ prefix and keeps the query string:
 | Browser path | Upstream | Upstream path |
 | --- | --- | --- |
 | `/api/oauth2/...`, `/api/public/...`, `/api/user/...`, `/api/admin/...` | `auth-api:8080` | path without `/api` |
-| `/api/novels...`, `/api/library...`, `/api/manuscripts...` | `novels-api:8000` | path without `/api` |
+| `/api/novels...`, `/api/library...`, `/api/manuscripts...`, `/api/genres...`, `/api/moderation...` | `novels-api:8000` | path without `/api` |
 | any other `/api/...` | none | `404` |
 | `/healthz` | nginx | `200 ok` |
 | everything else | SPA | file or `index.html` |
