@@ -1,10 +1,11 @@
 services:
   mysql:
     image: mysql:8.0
-    container_name: auth-mysql
+    container_name: albedo-mysql
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-test_pass}
       MYSQL_DATABASE: ${MYSQL_DATABASE:-auth}
+      NOVELS_MYSQL_DATABASE: ${NOVELS_MYSQL_DATABASE:-novels}
     ports:
       - "3306:3306"
     volumes:
@@ -53,6 +54,7 @@ services:
       AUTH_ISSUER: ${AUTH_ISSUER:-http://localhost:8080}
       AUTH_AUDIENCE: ${AUTH_AUDIENCE:-albedo-client}
       AUTH_JWKS_URL: ${AUTH_JWKS_URL:-http://auth-api:8080/oauth2/jwks}
+      NOVELS_DB_URL: "mysql+mysqlconnector://root:${MYSQL_ROOT_PASSWORD:-test_pass}@mysql:3306/${NOVELS_MYSQL_DATABASE:-novels}"
       NOVELS_CHAPTER_CONTENT_DIR: ${NOVELS_CHAPTER_CONTENT_DIR:-/var/lib/albedo/novels/chapter-content}
     volumes:
       - novels-chapter-content:${NOVELS_CHAPTER_CONTENT_DIR:-/var/lib/albedo/novels/chapter-content}
