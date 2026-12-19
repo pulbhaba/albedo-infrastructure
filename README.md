@@ -6,15 +6,20 @@ provisioning.
 
 ## Services
 
-- **MySQL** (`mysql`): Database used by auth-api and novels-api.
+- **MySQL** (`mysql`): Database used by auth-api in this local stack. The
+  MySQL-backed novels composition also uses this schema.
 - **Auth API** (`auth-api`): Java Spring Boot authentication service.
 - **Novels API** (`novels-api`): Local FastAPI server built from
   `../backend/novels`.
+- **Frontend** (`frontend`): Vue development server served from
+  `../frontend`, serving the UI on port 8081 and proxying API requests to the
+  auth and novels containers.
 
 ## Getting Started
 
 1. Clone the workspace using the Albedo manifest. The auth and novels source
-   repositories must be checked out at `backend/auth/` and `backend/novels/`.
+   repositories must be checked out at `backend/auth/` and `backend/novels/`,
+   with the frontend at `frontend/`.
 2. Copy `.env.example` to `.env` and adjust values for your local environment:
 
    ```bash
@@ -27,11 +32,19 @@ provisioning.
    docker compose up --build -d
    ```
 
+   If the Compose v2 plugin is unavailable, use the equivalent
+   `docker-compose up --build -d` command with Compose 1.29 or newer.
+
 4. Verify the services:
    - MySQL is available on `localhost:3306`.
-   - Auth API is available on `localhost:8080`.
+   - Auth API is available on `localhost:8080` (or `AUTH_HOST_PORT`).
    - Novels API is available on `localhost:8000`; its unauthenticated health
      endpoint is `http://localhost:8000/health`.
+   - Frontend is available on `http://localhost:8081`.
+
+   The frontend container installs its local Node dependencies on startup and
+   proxies `/oauth2`, `/public`, `/user`, `/admin`, and `/actuator` to
+   `auth-api:8080`, and `/novels` and `/library` to `novels-api:8000`.
 
 ## Configuration
 
@@ -46,17 +59,53 @@ provisioning.
 - `SPRING_DATASOURCE_URL`: JDBC URL pointing to MySQL.
 - `SPRING_DATASOURCE_USERNAME`: MySQL username.
 - `SPRING_DATASOURCE_PASSWORD`: MySQL password.
+- `AUTH_HOST_PORT`: Host port mapped to the auth container's port 8080
+  (default `8080`). If `8080` is already in use, change this and update
+  `AUTH_ISSUER` to the matching `http://localhost:<port>` URL.
+- `AUTH_ISSUER`: Public issuer claim written into access tokens and expected
+  by novels-api (default `http://localhost:8080`).
+- `APP_AUTH_CLIENT_ID`, `APP_AUTH_CLIENT_SECRET`,
+  `APP_AUTH_CLIENT_SCOPES`, and `APP_AUTH_CLIENT_REDIRECT_URI`: Web OAuth
+  client settings.
+- `APP_AUTH_MOBILE_CLIENT_ID`, `APP_AUTH_MOBILE_REDIRECT_URIS`, and
+  `APP_AUTH_MOBILE_SCOPES`: Public PKCE client settings for the native apps.
 
 ### Novels API
 
 - `NOVELS_HOST_PORT` / `NOVELS_CONTAINER_PORT`: Host and container ports for
   the local HTTP server (default `8000`).
 - `AUTH_ISSUER`, `AUTH_AUDIENCE`, and `AUTH_JWKS_URL`: JWT verification
-  settings. The defaults point to the local auth-api container.
+  settings. `AUTH_ISSUER` must match the public `iss` claim in access tokens,
+  and `AUTH_AUDIENCE` must match the client audience (`albedo-client` for the
+  web flow). `AUTH_JWKS_URL` uses the internal `auth-api` service name.
 - `NOVELS_CHAPTER_CONTENT_DIR`: Container directory for chapter version files.
   Compose mounts the named `novels-chapter-content` volume there, so local
   chapter bodies survive novels-api container replacement. Remove the data
   intentionally with `docker compose down --volumes`.
+
+### Frontend
+
+- `FRONTEND_HOST_PORT`: Host port for the Vue development server (default
+  `8081`; the API services already use 8080 and 8000).
+- The container sets `VUE_AUTH_PROXY_TARGET=http://auth-api:8080` and
+  `VUE_NOVELS_PROXY_TARGET=http://novels-api:8000` so the browser can keep
+  using relative API paths.
+
+## Mobile development
+
+The Android and iOS repositories are native clients and are not Compose
+services. The auth container registers the `albedo-mobile` public PKCE client
+using the settings above. With the default `AUTH_HOST_PORT=8080`, use:
+
+| Client | Auth API | Novels API |
+| --- | --- | --- |
+| Android emulator | `http://10.0.2.2:8080` | `http://10.0.2.2:8000` |
+| iOS simulator | `http://localhost:8080` | `http://localhost:8000` |
+
+The token issuer remains `AUTH_ISSUER` (`http://localhost:8080` by default)
+even when the emulator reaches the service through `10.0.2.2`. If
+`AUTH_HOST_PORT` is overridden, replace port 8080 in the auth URLs and update
+`AUTH_ISSUER` to match.
 
 ## Notes
 
@@ -65,6 +114,12 @@ provisioning.
   the service repositories.
 - Compose reads a local `.env` file when present. `.env.example` provides safe
   development defaults; never commit actual passwords.
+- The local novels runner currently uses seeded novel data and in-memory
+  metadata repositories. The adapter also rebuilds the novel repository per
+  request, so a newly created draft is not visible to a following request;
+  seeded novel reads work. Its chapter bodies use the named chapter-content
+  volume, and restarting the container resets in-memory library and chapter
+  metadata state.
 - This stack does not provision an AWS S3 bucket or Lambda execution role. The
   Lambda composition uses S3 for chapter content; this Compose stack uses the
   filesystem-backed adapter on the named local volume.
