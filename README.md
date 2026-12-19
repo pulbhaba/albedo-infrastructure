@@ -50,18 +50,24 @@ stack uses the installable wheel with its `local` extra.
    published release tags.
 3. Replace `MYSQL_ROOT_PASSWORD`, `APP_AUTH_CLIENT_SECRET`,
    `APP_AUTH_JWT_SIGNING_KEY`, `ENCRYPT_SECRET`, and `ENCRYPT_SALT` with strong
-   values. `APP_AUTH_JWT_SIGNING_KEY` is mapped to the Spring
-   `spring.security.oauth2.resource-owner.jwt.signing-key` setting required by
-   the production profile. The environment file is ignored by Git and must not
-   be committed. Compose embeds the MySQL password directly in
-   `NOVELS_DB_URL`, so choose a URL-safe password using letters, digits, `-`,
-   `_`, `.`, or `~`.
-4. Set `AUTH_ISSUER` and `APP_AUTH_CLIENT_REDIRECT_URI` to the externally
+   values. The environment file is ignored by Git and must not be committed.
+   Compose embeds the MySQL password directly in `NOVELS_DB_URL`, so choose a
+   URL-safe password using letters, digits, `-`, `_`, `.`, or `~`.
+4. Create the JWT signing key outside this repository and set
+   `AUTH_JWT_SIGNING_KEY_PATH` to its absolute path (see
+   [JWT signing key](#jwt-signing-key)):
+
+   ```bash
+   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out jwt-signing-key.pem
+   chmod 600 jwt-signing-key.pem
+   ```
+
+5. Set `AUTH_ISSUER` and `APP_AUTH_CLIENT_REDIRECT_URI` to the externally
    reachable auth origin for the home server. For example, if the server is
    reached at `albedo.home` and `AUTH_HOST_PORT=8081`, use
    `AUTH_ISSUER=http://albedo.home:8081` and
    `APP_AUTH_CLIENT_REDIRECT_URI=http://albedo.home:8081/login/oauth2/code/albedo-client`.
-5. Build and start the stack:
+6. Build and start the stack:
 
    ```bash
    docker compose -f docker-compose.prod.yml --env-file .env.production up --build -d
@@ -100,6 +106,67 @@ origins also preserves the SPA `/login` route and the auth service's hosted
 Frontend releases older than the `/api` prefix change call unprefixed paths, so
 upgrade this nginx configuration together with a frontend release that uses
 the prefix.
+
+### JWT signing key
+
+Auth signs access tokens with an RSA private key, and novels-api verifies them
+through `/oauth2/jwks`. The key is a required production secret: the `prod`
+profile never generates one, so auth-api fails to start when the key is
+missing or invalid. A new key invalidates every access token issued before it.
+
+- Generate an unencrypted PKCS#8 PEM key of at least 2048 bits with the
+  `openssl genpkey` command above. Convert an older PKCS#1 key
+  (`BEGIN RSA PRIVATE KEY`) with
+  `openssl pkcs8 -topk8 -nocrypt -in old.pem -out jwt-signing-key.pem`.
+- Keep the file outside this repository with mode `600`, owned by the user
+  that runs Docker, and back it up with the other deployment secrets.
+- Compose declares it as the `auth_jwt_signing_key` secret from
+  `AUTH_JWT_SIGNING_KEY_PATH`. The file is bind-mounted read-only at
+  `/run/secrets/auth_jwt_signing_key`, and auth-api reads it through
+  `AUTH_JWT_RSA_PRIVATE_KEY_FILE`. The auth image runs as `root`, so mode `600`
+  on the host is readable inside the container. If you run the container as a
+  non-root user, make the file readable by that user's UID instead.
+- Auth releases up to `v0.1.0` ignore `AUTH_JWT_RSA_PRIVATE_KEY_FILE` and
+  still require the legacy HS256 value `APP_AUTH_JWT_SIGNING_KEY` (mapped to
+  `SPRING_SECURITY_OAUTH2_RESOURCE_OWNER_JWT_SIGNING_KEY`). Later releases
+  sign with the RSA key and ignore the legacy value. Compose supplies both, so
+  the stack starts with either release line.
+
+To rotate the key:
+
+1. Generate a new key file and keep the old one.
+2. Point `AUTH_JWT_SIGNING_KEY_PATH` at the new key and mount the old key as
+   the previous key with an untracked override file, for example
+   `docker-compose.rotation.yml` next to `.env.production`:
+
+   ```yaml
+   services:
+     auth-api:
+       environment:
+         AUTH_JWT_PREVIOUS_RSA_KEY_FILE: /run/secrets/auth_jwt_previous_signing_key
+       secrets:
+         - auth_jwt_previous_signing_key
+   secrets:
+     auth_jwt_previous_signing_key:
+       file: /absolute/path/to/old-jwt-signing-key.pem
+   ```
+
+   ```bash
+   docker compose -f docker-compose.prod.yml -f docker-compose.rotation.yml \
+     --env-file .env.production up -d auth-api
+   ```
+
+   New tokens are signed with the new key, and `/oauth2/jwks` publishes both
+   public keys, so tokens signed by the old key keep verifying. The previous
+   key never signs.
+3. After the access-token lifetime (one hour by default) plus the novels-api
+   JWKS cache time, recreate auth-api without the override file:
+   `docker compose -f docker-compose.prod.yml --env-file .env.production up -d auth-api`.
+
+After `AUTH_VERSION` is upgraded past `v0.1.0`, remove the legacy setting:
+delete `SPRING_SECURITY_OAUTH2_RESOURCE_OWNER_JWT_SIGNING_KEY` from
+`docker-compose.prod.yml` and `APP_AUTH_JWT_SIGNING_KEY` from
+`.env.production.example` and `.env.production`.
 
 ### Frontend runtime configuration
 
@@ -145,7 +212,8 @@ docker compose -f docker-compose.prod.yml --env-file .env.production exec -T mys
 MySQL is not published on a host port in the production stack. Chapter bodies
 remain in `albedo-prod_novels-chapter-content`; the auth and novels schemas
 remain in `albedo-prod_mysql-data`. Back up the chapter volume using your normal
-volume backup process.
+volume backup process. The JWT signing key is a host file outside any volume;
+back up the file at `AUTH_JWT_SIGNING_KEY_PATH` with `.env.production`.
 
 ## Local development getting started
 
@@ -242,6 +310,13 @@ the services but does not delete Docker volumes.
   client settings.
 - `APP_AUTH_MOBILE_CLIENT_ID`, `APP_AUTH_MOBILE_REDIRECT_URIS`, and
   `APP_AUTH_MOBILE_SCOPES`: Public PKCE client settings for the native apps.
+
+With the `dev` profile and no key configured, auth-api generates a JWT signing
+key on first start at `/app/data/jwt-signing-key.pem`. Compose keeps that
+directory in the named `auth-data` volume, so the key, and the tokens it
+signed, survive container recreation. `docker compose down --volumes` deletes
+it; the next start generates a new key and earlier access tokens stop
+verifying.
 
 When browsers reach the stack through another hostname or IP address, set
 `AUTH_ISSUER` to the server's externally visible auth origin and set

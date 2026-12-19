@@ -35,6 +35,11 @@ services:
       APP_AUTH_MOBILE_CLIENT_ID: ${APP_AUTH_MOBILE_CLIENT_ID:-albedo-mobile}
       APP_AUTH_MOBILE_REDIRECT_URIS: ${APP_AUTH_MOBILE_REDIRECT_URIS:-org.akbo.albedo.novels:/oauth2redirect}
       APP_AUTH_MOBILE_SCOPES: ${APP_AUTH_MOBILE_SCOPES:-read,write}
+    volumes:
+      # The dev profile generates a JWT signing key at ./data/jwt-signing-key.pem
+      # relative to the working directory (/app) when none is configured. Keep
+      # it in a volume so issued tokens survive container recreation.
+      - auth-data:/app/data
     depends_on:
       mysql:
         condition: service_healthy
@@ -104,3 +109,4 @@ services:
 volumes:
   mysql-data:
   novels-chapter-content:
+  auth-data:

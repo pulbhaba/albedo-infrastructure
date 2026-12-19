@@ -5,3 +5,6 @@
 
 *.log
 .DS_Store
+
+# Private keys, such as the production JWT signing key.
+*.pem
