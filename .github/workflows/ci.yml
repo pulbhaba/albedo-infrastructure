@@ -1,0 +1,26 @@
+name: Infrastructure CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate Compose configuration
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Validate local Compose configuration
+        run: docker compose config --quiet
+
+      - name: Validate production Compose configuration
+        run: >-
+          docker compose -f docker-compose.prod.yml
+          --env-file .env.production.example config --quiet
