@@ -48,11 +48,14 @@ stack uses the installable wheel with its `local` extra.
 
 2. Set `AUTH_VERSION`, `NOVELS_VERSION`, and `FRONTEND_VERSION` to the desired
    published release tags.
-3. Replace `MYSQL_ROOT_PASSWORD`, `APP_AUTH_CLIENT_SECRET`, `ENCRYPT_SECRET`,
-   and `ENCRYPT_SALT` with strong values. The environment file is ignored by
-   Git and must not be committed. Compose embeds the MySQL password directly
-   in `NOVELS_DB_URL`, so choose a URL-safe password using letters, digits,
-   `-`, `_`, `.`, or `~`.
+3. Replace `MYSQL_ROOT_PASSWORD`, `APP_AUTH_CLIENT_SECRET`,
+   `APP_AUTH_JWT_SIGNING_KEY`, `ENCRYPT_SECRET`, and `ENCRYPT_SALT` with strong
+   values. `APP_AUTH_JWT_SIGNING_KEY` is mapped to the Spring
+   `spring.security.oauth2.resource-owner.jwt.signing-key` setting required by
+   the production profile. The environment file is ignored by Git and must not
+   be committed. Compose embeds the MySQL password directly in
+   `NOVELS_DB_URL`, so choose a URL-safe password using letters, digits, `-`,
+   `_`, `.`, or `~`.
 4. Set `AUTH_ISSUER` and `APP_AUTH_CLIENT_REDIRECT_URI` to the externally
    reachable auth origin for the home server. For example, if the server is
    reached at `albedo.home` and `AUTH_HOST_PORT=8081`, use
