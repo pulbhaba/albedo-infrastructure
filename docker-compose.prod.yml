@@ -34,6 +34,12 @@ services:
       SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:mysql://mysql:3306/auth}
       SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:-root}
       SPRING_DATASOURCE_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env.production}
+      # Persistent RSA key that signs access tokens. The prod profile never
+      # generates one, so startup fails if this file is missing or invalid.
+      AUTH_JWT_RSA_PRIVATE_KEY_FILE: /run/secrets/auth_jwt_signing_key
+      # Legacy HS256 setting. Only auth releases before the persistent RSA key
+      # change (v0.1.0) read it; newer releases ignore it. Remove it together
+      # with APP_AUTH_JWT_SIGNING_KEY after AUTH_VERSION moves past them.
       SPRING_SECURITY_OAUTH2_RESOURCE_OWNER_JWT_SIGNING_KEY: ${APP_AUTH_JWT_SIGNING_KEY:?Set APP_AUTH_JWT_SIGNING_KEY in .env.production}
       ENCRYPT_SECRET: ${ENCRYPT_SECRET:?Set ENCRYPT_SECRET in .env.production}
       ENCRYPT_SALT: ${ENCRYPT_SALT:?Set ENCRYPT_SALT in .env.production}
@@ -45,6 +51,9 @@ services:
       APP_AUTH_MOBILE_CLIENT_ID: ${APP_AUTH_MOBILE_CLIENT_ID:-albedo-mobile}
       APP_AUTH_MOBILE_REDIRECT_URIS: ${APP_AUTH_MOBILE_REDIRECT_URIS:-org.akbo.albedo.novels:/oauth2redirect}
       APP_AUTH_MOBILE_SCOPES: ${APP_AUTH_MOBILE_SCOPES:-read,write}
+    secrets:
+      - source: auth_jwt_signing_key
+        target: auth_jwt_signing_key
     depends_on:
       mysql:
         condition: service_healthy
@@ -113,6 +122,12 @@ services:
       timeout: 5s
       retries: 12
       start_period: 10s
+
+secrets:
+  # File-based secrets are bind-mounted read-only at /run/secrets/<name>.
+  # The auth container runs as root, so a host file with mode 600 is readable.
+  auth_jwt_signing_key:
+    file: ${AUTH_JWT_SIGNING_KEY_PATH:?Set AUTH_JWT_SIGNING_KEY_PATH in .env.production}
 
 volumes:
   mysql-data:
