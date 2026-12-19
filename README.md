@@ -1,8 +1,10 @@
 # Albedo Infrastructure
 
-This repository contains the shared Docker Compose setup for local development
-of Albedo services. It is a local development stack, not production AWS
-provisioning.
+This repository contains the shared Docker Compose setup for Albedo services.
+`docker-compose.yml` is the local development stack built from sibling source
+checkouts. `docker-compose.prod.yml` is the production home-server stack built
+from versioned GitHub Release artifacts. Neither stack provisions AWS
+infrastructure.
 
 ## Services
 
@@ -16,7 +18,111 @@ provisioning.
   `../frontend`, serving the UI on port 8081 and proxying API requests to the
   auth and novels containers.
 
-## Getting Started
+## Production home-server stack
+
+The production stack lives in this repository and does not need the auth,
+novels, or frontend source checkouts. Each image downloads a pinned release
+artifact from a public GitHub Release and verifies its published SHA-256
+checksum during the image build.
+
+### Release artifact contract
+
+| Service | Compose variable | Release asset |
+| --- | --- | --- |
+| Auth API | `AUTH_VERSION` | `albedo-auth-<version>.jar` |
+| Novels API | `NOVELS_VERSION` | `albedo_novel_service-<version-without-v>-py3-none-any.whl` |
+| Frontend | `FRONTEND_VERSION` | `albedo-fe-<version>.tar.gz` |
+
+The release tag is the version value, for example `v0.1.0`. The versions are
+independent so one service can be upgraded without rebuilding the others.
+Novels releases also publish a Lambda ZIP for AWS deployments; the home-server
+stack uses the installable wheel with its `local` extra.
+
+### First deployment
+
+1. Copy the production environment example and edit every required value:
+
+   ```bash
+   cp .env.production.example .env.production
+   ```
+
+2. Set `AUTH_VERSION`, `NOVELS_VERSION`, and `FRONTEND_VERSION` to the desired
+   published release tags.
+3. Replace `MYSQL_ROOT_PASSWORD`, `APP_AUTH_CLIENT_SECRET`, `ENCRYPT_SECRET`,
+   and `ENCRYPT_SALT` with strong values. The environment file is ignored by
+   Git and must not be committed. Compose embeds the MySQL password directly
+   in `NOVELS_DB_URL`, so choose a URL-safe password using letters, digits,
+   `-`, `_`, `.`, or `~`.
+4. Set `AUTH_ISSUER` and `APP_AUTH_CLIENT_REDIRECT_URI` to the externally
+   reachable auth origin for the home server. For example, if the server is
+   reached at `albedo.home` and `AUTH_HOST_PORT=8081`, use
+   `AUTH_ISSUER=http://albedo.home:8081` and
+   `APP_AUTH_CLIENT_REDIRECT_URI=http://albedo.home:8081/login/oauth2/code/albedo-client`.
+5. Build and start the stack:
+
+   ```bash
+   docker compose -f docker-compose.prod.yml --env-file .env.production up --build -d
+   ```
+
+The default published ports are:
+
+- `FRONTEND_HOST_PORT=8080`: nginx serving the Vue production bundle and
+  proxying relative web API paths.
+- `AUTH_HOST_PORT=8081`: direct auth service origin used by mobile PKCE clients
+  and hosted login.
+- `NOVELS_HOST_PORT=8000`: direct novels API origin used by mobile clients.
+
+The frontend nginx container proxies `/oauth2`, `/public`, `/user`, `/admin`,
+`/novels`, and `/library` to the internal service names. It serves `/healthz`
+for container health checks and does not proxy `/actuator` or `/login`. Keeping
+the frontend and auth on separate origins preserves the SPA `/login` route and
+the auth service's hosted `/login` form.
+
+### Frontend runtime configuration
+
+The production frontend image imports the prebuilt static release archive and
+writes `/usr/share/nginx/html/config.js` during the image build. Compose passes
+these build arguments from the environment:
+
+- `APP_AUTH_CLIENT_ID` and `APP_AUTH_CLIENT_SECRET` become the browser runtime
+  OAuth client settings.
+- `VUE_AUTH_API_URL` and `VUE_NOVELS_API_URL` are empty by default so the
+  browser uses the relative nginx proxy paths.
+
+Changing the OAuth client secret requires rebuilding both `auth-api` and
+`frontend` with `docker compose -f docker-compose.prod.yml --env-file
+.env.production up --build -d` so both containers use the same value.
+
+### Upgrades and persistence
+
+To upgrade a service, change its version variable in `.env.production` and run
+the same `up --build -d` command. Compose rebuilds only the changed service
+image and recreates that container.
+
+The production project name is `albedo-prod`, so it does not collide with the
+local development containers. It creates the named volumes
+`albedo-prod_mysql-data` and `albedo-prod_novels-chapter-content`. Normal
+`down`, `stop`, `start`, and version upgrades preserve those volumes. Only
+delete them intentionally:
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.production down --volumes
+```
+
+Back up the MySQL schemas while the stack is running:
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.production exec -T mysql \
+  sh -c 'exec mysqldump --user=root --password="$MYSQL_ROOT_PASSWORD" --single-transaction --databases "$MYSQL_DATABASE" "$NOVELS_MYSQL_DATABASE"' \
+  > mysql-backup.sql
+```
+
+MySQL is not published on a host port in the production stack. Chapter bodies
+remain in `albedo-prod_novels-chapter-content`; the auth and novels schemas
+remain in `albedo-prod_mysql-data`. Back up the chapter volume using your normal
+volume backup process.
+
+## Local development getting started
 
 1. Clone the workspace using the Albedo manifest. The auth and novels source
    repositories must be checked out at `backend/auth/` and `backend/novels/`,
@@ -47,7 +153,7 @@ provisioning.
    proxies `/oauth2`, `/public`, `/user`, `/admin`, and `/actuator` to
    `auth-api:8080`, and `/novels` and `/library` to `novels-api:8000`.
 
-## Configuration
+## Local development configuration
 
 ### MySQL
 
@@ -173,6 +279,11 @@ even when the emulator reaches the service through `10.0.2.2`. If
 - This stack does not provision an AWS S3 bucket or Lambda execution role. The
   Lambda composition uses S3 for chapter content; this Compose stack uses the
   filesystem-backed adapter on the named local volume.
+- The production stack imports release assets directly from the public
+  `albedo-auth`, `albedo-novels`, and `albedo-fe` GitHub Releases. The manifest
+  repository is private and is not part of the image build path.
+- Both Compose files are validated by `.github/workflows/ci.yml` without
+  starting containers.
 
 ## License
 

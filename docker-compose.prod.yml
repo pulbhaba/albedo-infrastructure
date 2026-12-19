@@ -1,0 +1,118 @@
+name: albedo-prod
+
+x-restart-policy: &restart-policy unless-stopped
+
+services:
+  mysql:
+    image: mysql:8.0
+    restart: *restart-policy
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env.production}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-auth}
+      NOVELS_MYSQL_DATABASE: ${NOVELS_MYSQL_DATABASE:-novels}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$${MYSQL_ROOT_PASSWORD}\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  auth-api:
+    build:
+      context: ./docker
+      dockerfile: auth.Dockerfile
+      args:
+        ALBEDO_VERSION: ${AUTH_VERSION:?Set AUTH_VERSION in .env.production}
+    image: albedo-auth-api:${AUTH_VERSION:?Set AUTH_VERSION in .env.production}
+    restart: *restart-policy
+    ports:
+      - "${AUTH_HOST_PORT:-8081}:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:mysql://mysql:3306/auth}
+      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:-root}
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env.production}
+      ENCRYPT_SECRET: ${ENCRYPT_SECRET:?Set ENCRYPT_SECRET in .env.production}
+      ENCRYPT_SALT: ${ENCRYPT_SALT:?Set ENCRYPT_SALT in .env.production}
+      APP_AUTH_ISSUER: ${AUTH_ISSUER:?Set AUTH_ISSUER in .env.production}
+      APP_AUTH_CLIENT_ID: ${APP_AUTH_CLIENT_ID:-albedo-client}
+      APP_AUTH_CLIENT_SECRET: ${APP_AUTH_CLIENT_SECRET:?Set APP_AUTH_CLIENT_SECRET in .env.production}
+      APP_AUTH_CLIENT_SCOPES: ${APP_AUTH_CLIENT_SCOPES:-openid,profile,read,write}
+      APP_AUTH_CLIENT_REDIRECT_URI: ${APP_AUTH_CLIENT_REDIRECT_URI:?Set APP_AUTH_CLIENT_REDIRECT_URI in .env.production}
+      APP_AUTH_MOBILE_CLIENT_ID: ${APP_AUTH_MOBILE_CLIENT_ID:-albedo-mobile}
+      APP_AUTH_MOBILE_REDIRECT_URIS: ${APP_AUTH_MOBILE_REDIRECT_URIS:-org.akbo.albedo.novels:/oauth2redirect}
+      APP_AUTH_MOBILE_SCOPES: ${APP_AUTH_MOBILE_SCOPES:-read,write}
+    depends_on:
+      mysql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/oauth2/jwks"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  novels-api:
+    build:
+      context: ./docker
+      dockerfile: novels.Dockerfile
+      args:
+        ALBEDO_VERSION: ${NOVELS_VERSION:?Set NOVELS_VERSION in .env.production}
+    image: albedo-novels-api:${NOVELS_VERSION:?Set NOVELS_VERSION in .env.production}
+    restart: *restart-policy
+    ports:
+      - "${NOVELS_HOST_PORT:-8000}:8000"
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8000
+      AUTH_ISSUER: ${AUTH_ISSUER:?Set AUTH_ISSUER in .env.production}
+      AUTH_AUDIENCE: ${AUTH_AUDIENCE:-albedo-client}
+      AUTH_JWKS_URL: http://auth-api:8080/oauth2/jwks
+      NOVELS_DB_URL: "mysql+mysqlconnector://root:${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env.production}@mysql:3306/${NOVELS_MYSQL_DATABASE:-novels}"
+      NOVELS_CHAPTER_CONTENT_DIR: /var/lib/albedo/novels/chapter-content
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
+    volumes:
+      - novels-chapter-content:/var/lib/albedo/novels/chapter-content
+    depends_on:
+      mysql:
+        condition: service_healthy
+      auth-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2); sys.exit(0 if r.status==200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  frontend:
+    build:
+      context: ./docker
+      dockerfile: frontend.Dockerfile
+      args:
+        ALBEDO_VERSION: ${FRONTEND_VERSION:?Set FRONTEND_VERSION in .env.production}
+        VUE_APP_CLIENT_ID: ${APP_AUTH_CLIENT_ID:-albedo-client}
+        VUE_APP_CLIENT_SECRET: ${APP_AUTH_CLIENT_SECRET:?Set APP_AUTH_CLIENT_SECRET in .env.production}
+        VUE_AUTH_API_URL: ${VUE_AUTH_API_URL:-}
+        VUE_NOVELS_API_URL: ${VUE_NOVELS_API_URL:-}
+    image: albedo-frontend:${FRONTEND_VERSION:?Set FRONTEND_VERSION in .env.production}
+    restart: *restart-policy
+    ports:
+      - "${FRONTEND_HOST_PORT:-8080}:80"
+    depends_on:
+      auth-api:
+        condition: service_healthy
+      novels-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+volumes:
+  mysql-data:
+  novels-chapter-content:
