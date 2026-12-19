@@ -107,6 +107,44 @@ Frontend releases older than the `/api` prefix change call unprefixed paths, so
 upgrade this nginx configuration together with a frontend release that uses
 the prefix.
 
+### Trusted proxy and client addresses
+
+Auth rate-limits sign-in, registration, and password-reset requests per client
+address. Behind nginx, auth would otherwise see every browser as the nginx
+container, so all browsers would share one rate-limit window. Auth reads
+`X-Forwarded-For` and `X-Forwarded-Proto` only when the immediate peer matches
+`APP_AUTH_TRUSTED_PROXIES`, a Java regular expression matched against the whole
+peer address (see the auth README).
+
+- The Compose default network uses the fixed subnet `172.30.0.0/24`, and the
+  frontend nginx container has the fixed address `172.30.0.10`.
+- `auth-api` sets `APP_AUTH_TRUSTED_PROXIES` to `172\.30\.0\.10`, which matches
+  only that address. Nginx appends the address it received the request from to
+  `X-Forwarded-For`, so auth uses the browser's address as nginx saw it, and a
+  forged `X-Forwarded-For` value sent by the browser is ignored.
+- Only the nginx address is trusted, not the subnet. Requests to the published
+  auth port (`AUTH_HOST_PORT`) can reach auth from the network's gateway
+  address (`172.30.0.1` when Docker's userland proxy forwards them); trusting
+  the subnet would let any direct client choose its own address with
+  `X-Forwarded-For`. Direct requests are never trusted, so auth uses their peer
+  address. With the userland proxy, every direct client has the gateway
+  address and those clients share one rate-limit window.
+- `AUTH_HOST_PORT` stays published on all interfaces because mobile PKCE
+  clients, hosted login, and the `AUTH_ISSUER` origin use the auth service
+  directly.
+
+If `172.30.0.0/24` collides with another network on the host, choose a free
+private subnet and change three values in `docker-compose.prod.yml` together:
+the `default` network `subnet`, the frontend `ipv4_address`, and
+`APP_AUTH_TRUSTED_PROXIES` (escape each dot with a backslash). Then recreate the
+stack with `docker compose -f docker-compose.prod.yml --env-file
+.env.production up -d`; Compose recreates the network, which requires stopping
+the containers attached to it.
+
+The setting takes effect only with an auth release that includes trusted proxy
+support (after `v0.1.0`). Older releases ignore `APP_AUTH_TRUSTED_PROXIES` and
+see every browser request as coming from nginx.
+
 ### JWT signing key
 
 Auth signs access tokens with an RSA private key, and novels-api verifies them
@@ -351,6 +389,13 @@ same machine.
 - The container sets `VUE_AUTH_PROXY_TARGET=http://auth-api:8080` and
   `VUE_NOVELS_PROXY_TARGET=http://novels-api:8000` so the browser can keep
   using relative `/api/...` paths.
+- The dev server proxy does not send `X-Forwarded-For`, and local auth-api
+  keeps the default trusted proxies (loopback only). Auth therefore sees every
+  browser request made through the frontend as coming from the frontend
+  container, so all local browsers share one auth rate-limit window (5
+  requests per minute by default). See
+  [Trusted proxy and client addresses](#trusted-proxy-and-client-addresses)
+  for the production setup.
 
 ## Mobile development
 

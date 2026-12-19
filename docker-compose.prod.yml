@@ -51,6 +51,13 @@ services:
       APP_AUTH_MOBILE_CLIENT_ID: ${APP_AUTH_MOBILE_CLIENT_ID:-albedo-mobile}
       APP_AUTH_MOBILE_REDIRECT_URIS: ${APP_AUTH_MOBILE_REDIRECT_URIS:-org.akbo.albedo.novels:/oauth2redirect}
       APP_AUTH_MOBILE_SCOPES: ${APP_AUTH_MOBILE_SCOPES:-read,write}
+      # Read X-Forwarded-For / X-Forwarded-Proto only from the frontend nginx
+      # container (its fixed address on the default network below). Tomcat
+      # matches this Java regular expression against the whole peer address.
+      # Do not widen it to the subnet: requests to the published auth port can
+      # arrive from the network gateway and would then be able to spoof their
+      # client address. Plain YAML scalar, so the backslashes stay literal.
+      APP_AUTH_TRUSTED_PROXIES: 172\.30\.0\.10
     secrets:
       - source: auth_jwt_signing_key
         target: auth_jwt_signing_key
@@ -111,6 +118,10 @@ services:
     restart: *restart-policy
     ports:
       - "${FRONTEND_HOST_PORT:-8080}:80"
+    networks:
+      default:
+        # Fixed address trusted by auth-api (APP_AUTH_TRUSTED_PROXIES).
+        ipv4_address: 172.30.0.10
     depends_on:
       auth-api:
         condition: service_healthy
@@ -128,6 +139,16 @@ secrets:
   # The auth container runs as root, so a host file with mode 600 is readable.
   auth_jwt_signing_key:
     file: ${AUTH_JWT_SIGNING_KEY_PATH:?Set AUTH_JWT_SIGNING_KEY_PATH in .env.production}
+
+networks:
+  default:
+    # Fixed subnet so the frontend nginx container keeps the address that
+    # auth-api trusts for forwarded client addresses. If it collides with
+    # another network on the host, change the subnet, the frontend
+    # ipv4_address, and APP_AUTH_TRUSTED_PROXIES together.
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
 
 volumes:
   mysql-data:
