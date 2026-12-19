@@ -6,15 +6,20 @@ provisioning.
 
 ## Services
 
-- **MySQL** (`mysql`): Database used by auth-api and novels-api.
+- **MySQL** (`mysql`): Database used by auth-api in this local stack. The
+  MySQL-backed novels composition also uses this schema.
 - **Auth API** (`auth-api`): Java Spring Boot authentication service.
 - **Novels API** (`novels-api`): Local FastAPI server built from
   `../backend/novels`.
+- **Frontend** (`frontend`): Vue development server served from
+  `../frontend`, serving the UI on port 8081 and proxying API requests to the
+  auth and novels containers.
 
 ## Getting Started
 
 1. Clone the workspace using the Albedo manifest. The auth and novels source
-   repositories must be checked out at `backend/auth/` and `backend/novels/`.
+   repositories must be checked out at `backend/auth/` and `backend/novels/`,
+   with the frontend at `frontend/`.
 2. Copy `.env.example` to `.env` and adjust values for your local environment:
 
    ```bash
@@ -27,11 +32,19 @@ provisioning.
    docker compose up --build -d
    ```
 
+   If the Compose v2 plugin is unavailable, use the equivalent
+   `docker-compose up --build -d` command with Compose 1.29 or newer.
+
 4. Verify the services:
    - MySQL is available on `localhost:3306`.
-   - Auth API is available on `localhost:8080`.
+   - Auth API is available on `localhost:8080` (or `AUTH_HOST_PORT`).
    - Novels API is available on `localhost:8000`; its unauthenticated health
      endpoint is `http://localhost:8000/health`.
+   - Frontend is available on `http://localhost:8081`.
+
+   The frontend container installs its local Node dependencies on startup and
+   proxies `/oauth2`, `/public`, `/user`, `/admin`, and `/actuator` to
+   `auth-api:8080`, and `/novels` and `/library` to `novels-api:8000`.
 
 ## Configuration
 
@@ -40,31 +53,116 @@ provisioning.
 - `MYSQL_ROOT_PASSWORD`: Root password for MySQL.
 - `MYSQL_DATABASE`: Database created at startup.
 
+Compose stores the MySQL data directory in the named `mysql-data` volume, so
+database contents survive container replacement, image upgrades, and normal
+`docker compose stop` / `docker compose start` or `docker compose down`
+operations. Only remove this volume intentionally with
+`docker compose down --volumes` or by deleting the volume directly.
+
+If an existing stack started before the named volume was added, its data is in
+that MySQL container rather than the new volume. Back up and restore it before
+recreating the container:
+
+```bash
+# Run from this directory while the existing stack is running.
+docker exec auth-mysql sh -c \
+  'exec mysqldump --user=root --password="$MYSQL_ROOT_PASSWORD" --single-transaction "$MYSQL_DATABASE"' \
+  > mysql-backup.sql
+
+docker compose down
+docker compose up -d mysql
+
+# Wait until `docker compose ps` reports that MySQL is healthy.
+
+docker exec -i auth-mysql sh -c \
+  'exec mysql --user=root --password="$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"' \
+  < mysql-backup.sql
+
+docker compose up -d
+```
+
+Keep `mysql-backup.sql` until the restored data has been checked, then delete
+it because it contains the database contents. The `down` command above stops
+the services but does not delete Docker volumes.
+
 ### Auth API
 
 - `SPRING_PROFILES_ACTIVE`: Spring profile (default `dev`).
 - `SPRING_DATASOURCE_URL`: JDBC URL pointing to MySQL.
 - `SPRING_DATASOURCE_USERNAME`: MySQL username.
 - `SPRING_DATASOURCE_PASSWORD`: MySQL password.
+- `AUTH_HOST_PORT`: Host port mapped to the auth container's port 8080
+  (default `8080`). If `8080` is already in use, change this and set both
+  `AUTH_ISSUER` and `APP_AUTH_CLIENT_REDIRECT_URI` to the browser-facing host
+  and port.
+- `AUTH_ISSUER`: Public issuer claim written into access tokens and expected
+  by novels-api (default `http://localhost:8080`).
+- `APP_AUTH_CLIENT_ID`, `APP_AUTH_CLIENT_SECRET`,
+  `APP_AUTH_CLIENT_SCOPES`, and `APP_AUTH_CLIENT_REDIRECT_URI`: Web OAuth
+  client settings.
+- `APP_AUTH_MOBILE_CLIENT_ID`, `APP_AUTH_MOBILE_REDIRECT_URIS`, and
+  `APP_AUTH_MOBILE_SCOPES`: Public PKCE client settings for the native apps.
+
+When browsers reach the stack through another hostname or IP address, set
+`AUTH_ISSUER` to the server's externally visible auth origin and set
+`APP_AUTH_CLIENT_REDIRECT_URI` to
+`<auth-origin>/login/oauth2/code/albedo-client`. The redirect URI must match
+what the browser uses exactly; `AUTH_HOST_PORT` only controls the port bound by
+Docker. The defaults use `localhost` and `127.0.0.1` for development from the
+same machine.
 
 ### Novels API
 
 - `NOVELS_HOST_PORT` / `NOVELS_CONTAINER_PORT`: Host and container ports for
   the local HTTP server (default `8000`).
 - `AUTH_ISSUER`, `AUTH_AUDIENCE`, and `AUTH_JWKS_URL`: JWT verification
-  settings. The defaults point to the local auth-api container.
+  settings. `AUTH_ISSUER` must match the public `iss` claim in access tokens,
+  and `AUTH_AUDIENCE` must match the client audience (`albedo-client` for the
+  web flow). `AUTH_JWKS_URL` uses the internal `auth-api` service name.
 - `NOVELS_CHAPTER_CONTENT_DIR`: Container directory for chapter version files.
   Compose mounts the named `novels-chapter-content` volume there, so local
   chapter bodies survive novels-api container replacement. Remove the data
   intentionally with `docker compose down --volumes`.
+
+### Frontend
+
+- `FRONTEND_HOST_PORT`: Host port for the Vue development server (default
+  `8081`; the API services already use 8080 and 8000).
+- The container sets `VUE_AUTH_PROXY_TARGET=http://auth-api:8080` and
+  `VUE_NOVELS_PROXY_TARGET=http://novels-api:8000` so the browser can keep
+  using relative API paths.
+
+## Mobile development
+
+The Android and iOS repositories are native clients and are not Compose
+services. The auth container registers the `albedo-mobile` public PKCE client
+using the settings above. With the default `AUTH_HOST_PORT=8080`, use:
+
+| Client | Auth API | Novels API |
+| --- | --- | --- |
+| Android emulator | `http://10.0.2.2:8080` | `http://10.0.2.2:8000` |
+| iOS simulator | `http://localhost:8080` | `http://localhost:8000` |
+
+The token issuer remains `AUTH_ISSUER` (`http://localhost:8080` by default)
+even when the emulator reaches the service through `10.0.2.2`. If
+`AUTH_HOST_PORT` is overridden, replace port 8080 in the auth URLs and update
+`AUTH_ISSUER` to match.
 
 ## Notes
 
 - The auth-api and novels-api build contexts use sibling repositories at
   `../backend/auth` and `../backend/novels`. This keeps the Compose file outside
   the service repositories.
-- Compose reads a local `.env` file when present. `.env.example` provides safe
-  development defaults; never commit actual passwords.
+- Compose reads a local `.env` file when present. `.env.example` contains
+  development-only placeholder credentials. Replace `MYSQL_ROOT_PASSWORD`,
+  `SPRING_DATASOURCE_PASSWORD`, and `APP_AUTH_CLIENT_SECRET` before exposing the
+  stack beyond this machine, and never commit the populated `.env` file.
+- The local novels runner currently uses seeded novel data and in-memory
+  metadata repositories. The adapter also rebuilds the novel repository per
+  request, so a newly created draft is not visible to a following request;
+  seeded novel reads work. Its chapter bodies use the named chapter-content
+  volume, and restarting the container resets in-memory library and chapter
+  metadata state.
 - This stack does not provision an AWS S3 bucket or Lambda execution role. The
   Lambda composition uses S3 for chapter content; this Compose stack uses the
   filesystem-backed adapter on the named local volume.

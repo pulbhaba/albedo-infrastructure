@@ -7,6 +7,8 @@ services:
       MYSQL_DATABASE: ${MYSQL_DATABASE:-auth}
     ports:
       - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
     healthcheck:
       test: ["CMD", "mysqladmin" ,"ping", "-h", "localhost"]
       timeout: 20s
@@ -18,12 +20,20 @@ services:
       dockerfile: auth-api/Dockerfile
     container_name: auth-api
     ports:
-      - "8080:8080"
+      - "${AUTH_HOST_PORT:-8080}:8080"
     environment:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
       SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:mysql://mysql:3306/auth}
       SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:-root}
       SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:-test_pass}
+      APP_AUTH_ISSUER: ${AUTH_ISSUER:-http://localhost:8080}
+      APP_AUTH_CLIENT_ID: ${APP_AUTH_CLIENT_ID:-albedo-client}
+      APP_AUTH_CLIENT_SECRET: ${APP_AUTH_CLIENT_SECRET:-albedo-secret}
+      APP_AUTH_CLIENT_SCOPES: ${APP_AUTH_CLIENT_SCOPES:-openid,profile,read,write}
+      APP_AUTH_CLIENT_REDIRECT_URI: ${APP_AUTH_CLIENT_REDIRECT_URI:-http://127.0.0.1:8080/login/oauth2/code/albedo-client}
+      APP_AUTH_MOBILE_CLIENT_ID: ${APP_AUTH_MOBILE_CLIENT_ID:-albedo-mobile}
+      APP_AUTH_MOBILE_REDIRECT_URIS: ${APP_AUTH_MOBILE_REDIRECT_URIS:-org.akbo.albedo.novels:/oauth2redirect}
+      APP_AUTH_MOBILE_SCOPES: ${APP_AUTH_MOBILE_SCOPES:-read,write}
     depends_on:
       mysql:
         condition: service_healthy
@@ -54,11 +64,41 @@ services:
     healthcheck:
       # The local FastAPI server only requires a bearer token for non-/health
       # routes, so we can probe the unauthenticated health endpoint directly.
-      test: ["CMD", "python", "-c", "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2); sys.exit(0 if r.status==200 else 1)"]
+      test: ["CMD", "python", "-c", "import os,urllib.request,sys; port=os.environ.get('PORT','8000'); r=urllib.request.urlopen(f'http://127.0.0.1:{port}/health', timeout=2); sys.exit(0 if r.status==200 else 1)"]
       interval: 10s
       timeout: 5s
       retries: 12
       start_period: 15s
 
+  frontend:
+    image: node:20-bookworm-slim
+    container_name: albedo-frontend
+    working_dir: /app
+    user: node
+    command:
+      - sh
+      - -c
+      - npm install && npm run serve -- --host 0.0.0.0 --port 8081
+    environment:
+      VUE_AUTH_PROXY_TARGET: http://auth-api:8080
+      VUE_NOVELS_PROXY_TARGET: http://novels-api:8000
+      VUE_APP_DEV_SERVER_PORT: "8081"
+    volumes:
+      - ../frontend:/app
+    ports:
+      - "${FRONTEND_HOST_PORT:-8081}:8081"
+    depends_on:
+      auth-api:
+        condition: service_started
+      novels-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8081').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
 volumes:
+  mysql-data:
   novels-chapter-content:
