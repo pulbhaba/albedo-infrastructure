@@ -75,13 +75,31 @@ The default published ports are:
   and hosted login.
 - `NOVELS_HOST_PORT=8000`: direct novels API origin used by mobile clients.
 
-The frontend nginx container proxies `/oauth2`, `/public`, `/user`, `/admin`,
-`/novels`, `/library`, and `/manuscripts` to the internal service names. It
-serves `/healthz` for container health checks and does not proxy `/actuator` or
-`/login`. Keeping the frontend and auth on separate origins preserves the SPA
-`/login` route and the auth service's hosted `/login` form. The manuscript UI
-lives under `/writing/manuscripts`, so direct browser loads do not collide with
-the proxied API prefix.
+The frontend nginx container proxies browser API calls under the `/api` prefix,
+following the contract in `docs/api-proxy.md` of `albedo-fe`. It strips the
+prefix and keeps the query string:
+
+| Browser path | Upstream | Upstream path |
+| --- | --- | --- |
+| `/api/oauth2/...`, `/api/public/...`, `/api/user/...`, `/api/admin/...` | `auth-api:8080` | path without `/api` |
+| `/api/novels...`, `/api/library...`, `/api/manuscripts...` | `novels-api:8000` | path without `/api` |
+| any other `/api/...` | none | `404` |
+| `/healthz` | nginx | `200 ok` |
+| everything else | SPA | file or `index.html` |
+
+The first segment after `/api/` must match exactly, so `/api/novelsx` and
+`/api/user-foo` return 404. No unprefixed API path is proxied: page routes such
+as `/library`, `/novels/<id>`, and `/admin/requests` always load the app on
+reload. `/actuator` and `/login` are not proxied. Native clients and the auth
+service's hosted login, authorize, and redirect flows use the direct auth
+origin (`AUTH_HOST_PORT`) and novels origin (`NOVELS_HOST_PORT`), so they need
+no routes on the frontend origin. Keeping the frontend and auth on separate
+origins also preserves the SPA `/login` route and the auth service's hosted
+`/login` form.
+
+Frontend releases older than the `/api` prefix change call unprefixed paths, so
+upgrade this nginx configuration together with a frontend release that uses
+the prefix.
 
 ### Frontend runtime configuration
 
@@ -92,7 +110,9 @@ these build arguments from the environment:
 - `APP_AUTH_CLIENT_ID` and `APP_AUTH_CLIENT_SECRET` become the browser runtime
   OAuth client settings.
 - `VUE_AUTH_API_URL` and `VUE_NOVELS_API_URL` are empty by default so the
-  browser uses the relative nginx proxy paths.
+  browser uses the same-origin `/api` nginx proxy paths. Setting one replaces
+  the `/api` prefix with a full service URL, and the browser then calls the
+  service paths directly.
 
 Changing the OAuth client secret requires rebuilding both `auth-api` and
 `frontend` with `docker compose -f docker-compose.prod.yml --env-file
@@ -154,10 +174,13 @@ volume backup process.
      endpoint is `http://localhost:8000/health`.
    - Frontend is available on `http://localhost:8081`.
 
-   The frontend container installs its local Node dependencies on startup and
-   proxies `/oauth2`, `/public`, `/user`, `/admin`, and `/actuator` to
-   `auth-api:8080`, and `/novels`, `/library`, and `/manuscripts` to
-   `novels-api:8000`.
+   The frontend container installs its local Node dependencies on startup. Its
+   dev server proxies `/api/oauth2`, `/api/public`, `/api/user`, and
+   `/api/admin` to `auth-api:8080`, and `/api/novels`, `/api/library`, and
+   `/api/manuscripts` to `novels-api:8000`, stripping the `/api` prefix the
+   same way as the production nginx. The proxy is defined in the frontend
+   repository and read when the dev server starts, so restart the `frontend`
+   container after switching to a frontend branch that changes it.
 
 ## Local development configuration
 
@@ -250,7 +273,7 @@ same machine.
   `8081`; the API services already use 8080 and 8000).
 - The container sets `VUE_AUTH_PROXY_TARGET=http://auth-api:8080` and
   `VUE_NOVELS_PROXY_TARGET=http://novels-api:8000` so the browser can keep
-  using relative API paths.
+  using relative `/api/...` paths.
 
 ## Mobile development
 
