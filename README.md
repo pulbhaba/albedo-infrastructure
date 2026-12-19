@@ -92,8 +92,9 @@ the services but does not delete Docker volumes.
 - `SPRING_DATASOURCE_USERNAME`: MySQL username.
 - `SPRING_DATASOURCE_PASSWORD`: MySQL password.
 - `AUTH_HOST_PORT`: Host port mapped to the auth container's port 8080
-  (default `8080`). If `8080` is already in use, change this and update
-  `AUTH_ISSUER` to the matching `http://localhost:<port>` URL.
+  (default `8080`). If `8080` is already in use, change this and set both
+  `AUTH_ISSUER` and `APP_AUTH_CLIENT_REDIRECT_URI` to the browser-facing host
+  and port.
 - `AUTH_ISSUER`: Public issuer claim written into access tokens and expected
   by novels-api (default `http://localhost:8080`).
 - `APP_AUTH_CLIENT_ID`, `APP_AUTH_CLIENT_SECRET`,
@@ -101,6 +102,14 @@ the services but does not delete Docker volumes.
   client settings.
 - `APP_AUTH_MOBILE_CLIENT_ID`, `APP_AUTH_MOBILE_REDIRECT_URIS`, and
   `APP_AUTH_MOBILE_SCOPES`: Public PKCE client settings for the native apps.
+
+When browsers reach the stack through another hostname or IP address, set
+`AUTH_ISSUER` to the server's externally visible auth origin and set
+`APP_AUTH_CLIENT_REDIRECT_URI` to
+`<auth-origin>/login/oauth2/code/albedo-client`. The redirect URI must match
+what the browser uses exactly; `AUTH_HOST_PORT` only controls the port bound by
+Docker. The defaults use `localhost` and `127.0.0.1` for development from the
+same machine.
 
 ### Novels API
 
@@ -144,8 +153,10 @@ even when the emulator reaches the service through `10.0.2.2`. If
 - The auth-api and novels-api build contexts use sibling repositories at
   `../backend/auth` and `../backend/novels`. This keeps the Compose file outside
   the service repositories.
-- Compose reads a local `.env` file when present. `.env.example` provides safe
-  development defaults; never commit actual passwords.
+- Compose reads a local `.env` file when present. `.env.example` contains
+  development-only placeholder credentials. Replace `MYSQL_ROOT_PASSWORD`,
+  `SPRING_DATASOURCE_PASSWORD`, and `APP_AUTH_CLIENT_SECRET` before exposing the
+  stack beyond this machine, and never commit the populated `.env` file.
 - The local novels runner currently uses seeded novel data and in-memory
   metadata repositories. The adapter also rebuilds the novel repository per
   request, so a newly created draft is not visible to a following request;
