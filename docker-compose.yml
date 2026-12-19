@@ -7,6 +7,8 @@ services:
       MYSQL_DATABASE: ${MYSQL_DATABASE:-auth}
     ports:
       - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
     healthcheck:
       test: ["CMD", "mysqladmin" ,"ping", "-h", "localhost"]
       timeout: 20s
@@ -98,4 +100,5 @@ services:
       start_period: 60s
 
 volumes:
+  mysql-data:
   novels-chapter-content:

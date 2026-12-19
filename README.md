@@ -53,6 +53,38 @@ provisioning.
 - `MYSQL_ROOT_PASSWORD`: Root password for MySQL.
 - `MYSQL_DATABASE`: Database created at startup.
 
+Compose stores the MySQL data directory in the named `mysql-data` volume, so
+database contents survive container replacement, image upgrades, and normal
+`docker compose stop` / `docker compose start` or `docker compose down`
+operations. Only remove this volume intentionally with
+`docker compose down --volumes` or by deleting the volume directly.
+
+If an existing stack started before the named volume was added, its data is in
+that MySQL container rather than the new volume. Back up and restore it before
+recreating the container:
+
+```bash
+# Run from this directory while the existing stack is running.
+docker exec auth-mysql sh -c \
+  'exec mysqldump --user=root --password="$MYSQL_ROOT_PASSWORD" --single-transaction "$MYSQL_DATABASE"' \
+  > mysql-backup.sql
+
+docker compose down
+docker compose up -d mysql
+
+# Wait until `docker compose ps` reports that MySQL is healthy.
+
+docker exec -i auth-mysql sh -c \
+  'exec mysql --user=root --password="$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"' \
+  < mysql-backup.sql
+
+docker compose up -d
+```
+
+Keep `mysql-backup.sql` until the restored data has been checked, then delete
+it because it contains the database contents. The `down` command above stops
+the services but does not delete Docker volumes.
+
 ### Auth API
 
 - `SPRING_PROFILES_ACTIVE`: Spring profile (default `dev`).
