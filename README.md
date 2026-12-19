@@ -237,7 +237,9 @@ back up the file at `AUTH_JWT_SIGNING_KEY_PATH` with `.env.production`.
 
 4. Verify the services:
    - MySQL is available on `localhost:3306`.
-   - Auth API is available on `localhost:8080` (or `AUTH_HOST_PORT`).
+   - Auth API is available on `localhost:8080` (or `AUTH_HOST_PORT`). Its
+     container health check fetches the public JWKS at `/oauth2/jwks`, and
+     `novels-api` and `frontend` wait until it reports healthy.
    - Novels API is available on `localhost:8000`; its unauthenticated health
      endpoint is `http://localhost:8000/health`.
    - Frontend is available on `http://localhost:8081`.

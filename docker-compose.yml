@@ -43,6 +43,15 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+    healthcheck:
+      # The image is Alpine without curl, so use busybox wget. Actuator health
+      # is not exposed anonymously; the public JWKS endpoint answers once the
+      # authorization server is ready to serve token verification keys.
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/oauth2/jwks"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
 
   novels-api:
     build:
@@ -67,7 +76,7 @@ services:
       mysql:
         condition: service_healthy
       auth-api:
-        condition: service_started
+        condition: service_healthy
     healthcheck:
       # The local FastAPI server only requires a bearer token for non-/health
       # routes, so we can probe the unauthenticated health endpoint directly.
@@ -96,7 +105,7 @@ services:
       - "${FRONTEND_HOST_PORT:-8081}:8081"
     depends_on:
       auth-api:
-        condition: service_started
+        condition: service_healthy
       novels-api:
         condition: service_healthy
     healthcheck:
