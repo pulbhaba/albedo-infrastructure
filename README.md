@@ -23,7 +23,8 @@ infrastructure.
 The production stack lives in this repository and does not need the auth,
 novels, or frontend source checkouts. Each image downloads a pinned release
 artifact from a public GitHub Release and verifies its published SHA-256
-checksum during the image build.
+checksum during the image build. The auth image also runs `apk upgrade` on its
+Alpine runtime base, so rebuilding it picks up published OS security fixes.
 
 ### Release artifact contract
 
