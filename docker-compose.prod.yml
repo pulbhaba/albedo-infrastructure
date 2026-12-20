@@ -41,6 +41,10 @@ services:
       AUTH_JWT_GENERATE_IF_MISSING: "false"
       ENCRYPT_SECRET: ${ENCRYPT_SECRET:?Set ENCRYPT_SECRET in .env.production}
       ENCRYPT_SALT: ${ENCRYPT_SALT:?Set ENCRYPT_SALT in .env.production}
+      # Base64 of 32 random bytes; encrypts stored MFA (TOTP) secrets. Keep it
+      # stable and backed up: changing it makes enrolled MFA unusable.
+      APP_AUTH_MFA_ENCRYPTION_KEY: ${APP_AUTH_MFA_ENCRYPTION_KEY:?Set APP_AUTH_MFA_ENCRYPTION_KEY in .env.production}
+      APP_AUTH_MFA_ISSUER: ${APP_AUTH_MFA_ISSUER:-Albedo}
       APP_AUTH_ISSUER: ${AUTH_ISSUER:?Set AUTH_ISSUER in .env.production}
       APP_AUTH_CLIENT_ID: ${APP_AUTH_CLIENT_ID:-albedo-client}
       APP_AUTH_CLIENT_SECRET: ${APP_AUTH_CLIENT_SECRET:?Set APP_AUTH_CLIENT_SECRET in .env.production}

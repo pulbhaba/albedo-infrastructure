@@ -50,7 +50,8 @@ stack uses the installable wheel with its `local` extra.
 2. Set `AUTH_VERSION`, `NOVELS_VERSION`, and `FRONTEND_VERSION` to the desired
    published release tags.
 3. Replace `MYSQL_ROOT_PASSWORD`, `APP_AUTH_CLIENT_SECRET`, `ENCRYPT_SECRET`,
-   and `ENCRYPT_SALT` with strong values. The environment file is ignored by Git and must not be committed.
+   `ENCRYPT_SALT`, and `APP_AUTH_MFA_ENCRYPTION_KEY` with strong values (see
+   [MFA encryption key](#mfa-encryption-key)). The environment file is ignored by Git and must not be committed.
    Compose embeds the MySQL password directly in `NOVELS_DB_URL`, so choose a
    URL-safe password using letters, digits, `-`, `_`, `.`, or `~`.
 4. Create the JWT signing key outside this repository and set
@@ -204,6 +205,22 @@ To rotate the key:
 3. After the access-token lifetime (one hour by default) plus the novels-api
    JWKS cache time, recreate auth-api without the override file:
    `docker compose -f docker-compose.prod.yml --env-file .env.production up -d auth-api`.
+
+### MFA encryption key
+
+Auth encrypts each user's TOTP secret at rest with `APP_AUTH_MFA_ENCRYPTION_KEY`,
+a required production secret: Compose refuses to start without it.
+
+- Generate it once: `openssl rand -base64 32` (Base64 of 32 random bytes), and
+  put it in `.env.production`.
+- Keep it stable and back it up with `.env.production` and the JWT signing
+  key. Losing or changing it makes every enrolled user's MFA unusable, and
+  there is no rotation procedure yet; do not change it on a live database.
+- `APP_AUTH_MFA_ISSUER` (optional, default `Albedo`) is the label authenticator
+  apps show.
+- The hosted MFA page `/login/mfa` is served by auth like `/login`, so clients
+  reach it on the auth origin (`AUTH_ISSUER`); the frontend nginx does not
+  proxy `/login` paths.
 
 ### Frontend runtime configuration
 
@@ -556,6 +573,9 @@ the services but does not delete Docker volumes.
   client settings.
 - `APP_AUTH_MOBILE_CLIENT_ID`, `APP_AUTH_MOBILE_REDIRECT_URIS`, and
   `APP_AUTH_MOBILE_SCOPES`: Public PKCE client settings for the native apps.
+- `APP_AUTH_MFA_ENCRYPTION_KEY` and `APP_AUTH_MFA_ISSUER`: MFA settings. The
+  `dev` profile needs no key; set one (`openssl rand -base64 32`) to run another
+  profile locally. The issuer is the authenticator label (default `Albedo`).
 
 With the `dev` profile and no key configured, auth-api generates a JWT signing
 key on first start at `/app/data/jwt-signing-key.pem`. Compose keeps that
