@@ -348,7 +348,7 @@ alias prod='docker compose -f docker-compose.prod.yml --env-file .env.production
    curl -fsS -u 'albedo-client:<client secret>' \
      -d grant_type=refresh_token -d refresh_token='<refresh_token from above>' \
      http://localhost:8080/api/oauth2/token
-   curl -fsS http://localhost:8080/api/novels
+   curl -fsS -H 'Authorization: Bearer <access_token>' http://localhost:8080/api/novels
    curl -fsS -H 'Authorization: Bearer <access_token>' http://localhost:8080/api/library
    ```
 
@@ -383,6 +383,81 @@ start:
 - Set `AUTH_AUDIENCES` instead of `AUTH_AUDIENCE`, and grant the role access to
   the `covers/*` prefix of the bucket in addition to `novels/*` (see the
   albedo-novels README).
+
+### Upgrading from v0.2.0 to v0.3.0
+
+This upgrade moves auth to `v0.3.0`, novels to `v0.2.1`, and the frontend to
+`v0.3.0`. No setting in `.env.production` changes apart from the versions.
+What changes for the deployment and for users:
+
+- **Auth runs Flyway `V3` at startup.** It changes the token and attribute
+  columns of `oauth2_authorization` from `BLOB` to `MEDIUMBLOB`. The
+  `ALTER TABLE` keeps the data, but it rewrites the table and briefly locks
+  it, so back up the database first.
+- **Sign-in prompts changed.** `/oauth2/authorize` now honours `prompt=login`
+  and `max_age=0`: the hosted login session ends and the login form shows
+  again, even for a user who is already signed in. `prompt=none` without a
+  login session redirects back with `error=login_required`. The mobile apps
+  use `prompt=login` after a sign-out. Requests without `prompt` still sign in
+  silently when a login session exists.
+- **Name and email validation is stricter.** Auth accepts a zero-width joiner
+  or non-joiner in names only after a virama or between visible characters,
+  and refuses emails that contain joiners or other hidden characters. Novels
+  applies the same joiner rule to pen names, genre names, and takedown
+  reasons. Existing stored values are not changed, but saving a value that
+  breaks the rule now returns `400`.
+- Novels `v0.2.1` has no schema migration. The frontend adds English and
+  Sinhala with a language switch.
+
+Run every command from this directory on the server, with the `v0.2.0` stack
+still running (`prod` is the alias from the previous section):
+
+1. **Back up.** Dump both schemas and copy `.env.production`:
+
+   ```bash
+   prod exec -T mysql \
+     sh -c 'exec mysqldump --user=root --password="$MYSQL_ROOT_PASSWORD" --single-transaction --routines --databases "$MYSQL_DATABASE" "$NOVELS_MYSQL_DATABASE"' \
+     > mysql-backup-before-v0.3.0.sql
+   cp .env.production .env.production.v0.2.0
+   ```
+
+2. **Edit `.env.production`.** Set `AUTH_VERSION=v0.3.0`,
+   `NOVELS_VERSION=v0.2.1`, and `FRONTEND_VERSION=v0.3.0`, then check the
+   result with `prod config -q`.
+
+3. **Deploy auth, then the rest.**
+
+   ```bash
+   prod up --build -d auth-api
+   prod logs auth-api | grep -E 'DbMigrate'
+   ```
+
+   The log should show the `auth` schema migrating from version 2 to version
+   3 (`widen oauth2 authorization blobs`) and `now at version v3`. Once `prod ps` reports
+   auth-api healthy, rebuild the others:
+
+   ```bash
+   prod up --build -d
+   prod ps
+   ```
+
+   Every service must report `healthy`.
+
+4. **Verify.** Run the checks from step 6 of the previous section: JWKS,
+   health, sign-in and refresh through the frontend proxy, and an
+   authenticated catalog and library call. Novels routes other than
+   `/health` and covers need the bearer token. Tokens issued by `v0.2.0` stay
+   valid, so users stay signed in. Then sign in from a browser, switch the
+   language, and open the catalog and a chapter.
+
+To roll back, restore `.env.production.v0.2.0` and run `prod up --build -d`.
+Auth `v0.2.0` starts on the `V3` schema: Flyway logs a warning that the
+schema version (3) is newer than its latest migration (2) and continues, and
+the wider columns hold everything `v0.2.0` writes. Restore
+`mysql-backup-before-v0.3.0.sql` only if data must be rolled back too.
+
+A Lambda deployment of `albedo-novels-lambda-v0.2.1.zip` needs no migration
+job; switch the function code.
 
 ## Local development getting started
 
