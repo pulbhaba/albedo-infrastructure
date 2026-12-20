@@ -85,6 +85,11 @@ services:
       HOST: 0.0.0.0
       PORT: 8000
       AUTH_ISSUER: ${AUTH_ISSUER:?Set AUTH_ISSUER in .env.production}
+      # Comma-separated client IDs whose tokens novels accepts (web and mobile).
+      AUTH_AUDIENCES: ${AUTH_AUDIENCES:-albedo-client,albedo-mobile}
+      # Legacy single audience. Only novels releases before AUTH_AUDIENCES
+      # support (v0.1.0) read it; newer releases ignore it while AUTH_AUDIENCES
+      # is set. Remove it after NOVELS_VERSION moves past them.
       AUTH_AUDIENCE: ${AUTH_AUDIENCE:-albedo-client}
       AUTH_JWKS_URL: http://auth-api:8080/oauth2/jwks
       NOVELS_DB_URL: "mysql+mysqlconnector://root:${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env.production}@mysql:3306/${NOVELS_MYSQL_DATABASE:-novels}"
