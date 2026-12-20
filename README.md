@@ -376,10 +376,13 @@ same machine.
 
 - `NOVELS_HOST_PORT` / `NOVELS_CONTAINER_PORT`: Host and container ports for
   the local HTTP server (default `8000`).
-- `AUTH_ISSUER`, `AUTH_AUDIENCE`, and `AUTH_JWKS_URL`: JWT verification
-  settings. `AUTH_ISSUER` must match the public `iss` claim in access tokens,
-  and `AUTH_AUDIENCE` must match the client audience (`albedo-client` for the
-  web flow). `AUTH_JWKS_URL` uses the internal `auth-api` service name.
+- `AUTH_ISSUER`, `AUTH_AUDIENCES`, and `AUTH_JWKS_URL`: JWT verification
+  settings. `AUTH_ISSUER` must match the public `iss` claim in access tokens.
+  `AUTH_AUDIENCES` is a comma-separated list of accepted client IDs (auth sets
+  the token `aud` claim to the requesting client); the default
+  `albedo-client,albedo-mobile` accepts web and mobile tokens. It replaces the
+  legacy single-value `AUTH_AUDIENCE`, which local Compose no longer passes.
+  `AUTH_JWKS_URL` uses the internal `auth-api` service name.
 - Compose sets `NOVELS_DB_URL` to the `novels` schema on the shared MySQL
   server. Novel metadata, library favorites, and chapter metadata are loaded
   and stored through the SQLAlchemy repositories.
@@ -406,18 +409,57 @@ same machine.
 ## Mobile development
 
 The Android and iOS repositories are native clients and are not Compose
-services. The auth container registers the `albedo-mobile` public PKCE client
-using the settings above. With the default `AUTH_HOST_PORT=8080`, use:
+services. On startup, auth-api registers the `albedo-mobile` public PKCE client
+from these settings (defaults in `docker-compose.yml` and `.env.example`):
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `APP_AUTH_MOBILE_CLIENT_ID` | `albedo-mobile` | Public client ID (no secret; PKCE `S256` required). |
+| `APP_AUTH_MOBILE_REDIRECT_URIS` | `org.akbo.albedo.novels:/oauth2redirect` | Comma-separated redirect URIs; the custom scheme used by both apps. |
+| `APP_AUTH_MOBILE_SCOPES` | `read,write` | Allowed scopes. OIDC is not enabled, so do not request `openid`. |
+
+Novels accepts mobile access tokens because `AUTH_AUDIENCES` includes
+`albedo-mobile`.
+
+Auth registers the client only when it is absent from the `auth` database.
+Changing these values later has no effect on an existing database until the
+stored `oauth2_registered_client` row is updated or deleted (or the volumes are
+removed with `docker compose down --volumes`).
+
+Native clients call the published service ports directly, not the frontend
+`/api/...` proxy. With the default `AUTH_HOST_PORT=8080` and
+`NOVELS_HOST_PORT=8000`:
 
 | Client | Auth API | Novels API |
 | --- | --- | --- |
 | Android emulator | `http://10.0.2.2:8080` | `http://10.0.2.2:8000` |
 | iOS simulator | `http://localhost:8080` | `http://localhost:8000` |
 
-The token issuer remains `AUTH_ISSUER` (`http://localhost:8080` by default)
-even when the emulator reaches the service through `10.0.2.2`. If
-`AUTH_HOST_PORT` is overridden, replace port 8080 in the auth URLs and update
-`AUTH_ISSUER` to match.
+`10.0.2.2` is the Android emulator's alias for the host loopback interface;
+the iOS simulator shares the host network, so `localhost` works there. The
+apps open `<auth>/oauth2/authorize` in the system browser, sign in on the
+hosted `/login` page, and exchange the code at `<auth>/oauth2/token`. Both are
+plain HTTP, so the apps allow cleartext only for these development hosts.
+
+Issuer and host considerations:
+
+- Access tokens always carry `iss` = `AUTH_ISSUER` (`http://localhost:8080` by
+  default), whichever host the app used to reach auth. Novels compares `iss`
+  with its own `AUTH_ISSUER`, which Compose sets from the same variable, so
+  tokens obtained through `10.0.2.2` still verify. Do not set `AUTH_ISSUER` to
+  `http://10.0.2.2:8080`: web tokens would then fail on the host, and novels
+  fetches keys from `AUTH_JWKS_URL`, not from the issuer.
+- The authorization-server metadata
+  (`/.well-known/oauth-authorization-server`) advertises endpoints under
+  `AUTH_ISSUER`. On the Android emulator `localhost` is the emulator itself,
+  so configure the authorize and token endpoints from the emulator base URL
+  instead of using discovery, or run `adb reverse tcp:8080 tcp:8080` and
+  `adb reverse tcp:8000 tcp:8000` and use `localhost` like the simulator.
+- If `AUTH_HOST_PORT` or `NOVELS_HOST_PORT` is overridden, replace the ports in
+  the URLs above and set `AUTH_ISSUER` to the auth origin used by browsers.
+- For a physical device on the LAN, use the host's LAN address for both
+  services and set `AUTH_ISSUER` to that auth origin (as for other browsers;
+  see [Auth API](#auth-api)).
 
 ## Notes
 
