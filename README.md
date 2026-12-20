@@ -49,9 +49,8 @@ stack uses the installable wheel with its `local` extra.
 
 2. Set `AUTH_VERSION`, `NOVELS_VERSION`, and `FRONTEND_VERSION` to the desired
    published release tags.
-3. Replace `MYSQL_ROOT_PASSWORD`, `APP_AUTH_CLIENT_SECRET`,
-   `APP_AUTH_JWT_SIGNING_KEY`, `ENCRYPT_SECRET`, and `ENCRYPT_SALT` with strong
-   values. The environment file is ignored by Git and must not be committed.
+3. Replace `MYSQL_ROOT_PASSWORD`, `APP_AUTH_CLIENT_SECRET`, `ENCRYPT_SECRET`,
+   and `ENCRYPT_SALT` with strong values. The environment file is ignored by Git and must not be committed.
    Compose embeds the MySQL password directly in `NOVELS_DB_URL`, so choose a
    URL-safe password using letters, digits, `-`, `_`, `.`, or `~`.
 4. Create the JWT signing key outside this repository and set
@@ -147,9 +146,8 @@ stack with `docker compose -f docker-compose.prod.yml --env-file
 .env.production up -d`; Compose recreates the network, which requires stopping
 the containers attached to it.
 
-The setting takes effect only with an auth release that includes trusted proxy
-support (after `v0.1.0`). Older releases ignore `APP_AUTH_TRUSTED_PROXIES` and
-see every browser request as coming from nginx.
+Auth reads `APP_AUTH_TRUSTED_PROXIES` from `v0.2.0`. Release `v0.1.0` ignores
+it and sees every browser request as coming from nginx.
 
 ### JWT signing key
 
@@ -170,11 +168,11 @@ missing or invalid. A new key invalidates every access token issued before it.
   `AUTH_JWT_RSA_PRIVATE_KEY_FILE`. The auth image runs as `root`, so mode `600`
   on the host is readable inside the container. If you run the container as a
   non-root user, make the file readable by that user's UID instead.
-- Auth releases up to `v0.1.0` ignore `AUTH_JWT_RSA_PRIVATE_KEY_FILE` and
-  still require the legacy HS256 value `APP_AUTH_JWT_SIGNING_KEY` (mapped to
-  `SPRING_SECURITY_OAUTH2_RESOURCE_OWNER_JWT_SIGNING_KEY`). Later releases
-  sign with the RSA key and ignore the legacy value. Compose supplies both, so
-  the stack starts with either release line.
+- Compose also sets `AUTH_JWT_GENERATE_IF_MISSING=false`, so auth-api never
+  generates a replacement key, even if `SPRING_PROFILES_ACTIVE` is overridden.
+- This stack needs auth `v0.2.0` or later. Release `v0.1.0` signed with the
+  HS256 secret `APP_AUTH_JWT_SIGNING_KEY`, which Compose no longer passes; see
+  [Upgrading from v0.1.0 to v0.2.0](#upgrading-from-v010-to-v020).
 
 To rotate the key:
 
@@ -206,11 +204,6 @@ To rotate the key:
 3. After the access-token lifetime (one hour by default) plus the novels-api
    JWKS cache time, recreate auth-api without the override file:
    `docker compose -f docker-compose.prod.yml --env-file .env.production up -d auth-api`.
-
-After `AUTH_VERSION` is upgraded past `v0.1.0`, remove the legacy setting:
-delete `SPRING_SECURITY_OAUTH2_RESOURCE_OWNER_JWT_SIGNING_KEY` from
-`docker-compose.prod.yml` and `APP_AUTH_JWT_SIGNING_KEY` from
-`.env.production.example` and `.env.production`.
 
 ### Frontend runtime configuration
 
@@ -258,6 +251,138 @@ remain in `albedo-prod_novels-chapter-content`; the auth and novels schemas
 remain in `albedo-prod_mysql-data`. Back up the chapter volume using your normal
 volume backup process. The JWT signing key is a host file outside any volume;
 back up the file at `AUTH_JWT_SIGNING_KEY_PATH` with `.env.production`.
+
+### Upgrading from v0.1.0 to v0.2.0
+
+The first upgrade from `v0.1.0` needs more than a version change. Auth `v0.2.0`
+manages its schema with Flyway and signs tokens only with the RSA key; novels
+`v0.2.0` reads `AUTH_AUDIENCES` and applies schema migrations `0002`–`0010` at
+startup. Run every command from this directory on the server, with the
+`v0.1.0` stack still running. The examples use the default host ports.
+
+```bash
+alias prod='docker compose -f docker-compose.prod.yml --env-file .env.production'
+```
+
+1. **Back up.** Dump both schemas, copy the chapter volume with your volume
+   backup process, and copy `.env.production` and the key file at
+   `AUTH_JWT_SIGNING_KEY_PATH`:
+
+   ```bash
+   prod exec -T mysql \
+     sh -c 'exec mysqldump --user=root --password="$MYSQL_ROOT_PASSWORD" --single-transaction --routines --databases "$MYSQL_DATABASE" "$NOVELS_MYSQL_DATABASE"' \
+     > mysql-backup-before-v0.2.0.sql
+   cp .env.production .env.production.v0.1.0
+   ```
+
+2. **Check the auth schema against `V1`.** Flyway adopts the existing schema as
+   version 1 without comparing it, so compare it first (the check from
+   `docs/13_Database_Migrations_v1.md` in albedo-auth, run inside the MySQL
+   container):
+
+   ```bash
+   curl -fsSL -o V1__baseline.sql \
+     https://raw.githubusercontent.com/pulbhaba/albedo-auth/v0.2.0/auth-api/src/main/resources/db/migration/V1__baseline.sql
+   prod exec -T mysql sh -c 'exec mysqldump --user=root --password="$MYSQL_ROOT_PASSWORD" --no-data --skip-comments --compact "$MYSQL_DATABASE"' \
+     | sed -E 's/ AUTO_INCREMENT=[0-9]+//' > existing.sql
+   prod exec -T mysql sh -c 'exec mysql --user=root --password="$MYSQL_ROOT_PASSWORD" -e "CREATE DATABASE auth_v1_check"'
+   prod exec -T mysql sh -c 'exec mysql --user=root --password="$MYSQL_ROOT_PASSWORD" auth_v1_check' < V1__baseline.sql
+   prod exec -T mysql sh -c 'exec mysqldump --user=root --password="$MYSQL_ROOT_PASSWORD" --no-data --skip-comments --compact auth_v1_check' \
+     | sed -E 's/ AUTO_INCREMENT=[0-9]+//' > v1.sql
+   prod exec -T mysql sh -c 'exec mysql --user=root --password="$MYSQL_ROOT_PASSWORD" -e "DROP DATABASE auth_v1_check"'
+   diff existing.sql v1.sql
+   ```
+
+   The only expected differences on a `v0.1.0` database are three missing pen
+   name columns: `display_name` in `users`, and `display_name` and
+   `display_name_mod` in `users_aud`. Migration `V2` adds them. If `diff` shows
+   anything else, stop: fix the schema as described in that guide and repeat
+   the check before deploying.
+
+3. **Check the signing key.** `AUTH_JWT_SIGNING_KEY_PATH` in `.env.production`
+   must point at an unencrypted PKCS#8 RSA key (see
+   [JWT signing key](#jwt-signing-key)); `openssl pkey -in <key file> -noout`
+   must succeed. Auth `v0.2.0` does not start without it.
+
+4. **Edit `.env.production`.** Set `AUTH_VERSION`, `NOVELS_VERSION`, and
+   `FRONTEND_VERSION` to `v0.2.0`; delete `APP_AUTH_JWT_SIGNING_KEY` and
+   `AUTH_AUDIENCE`; make sure `AUTH_AUDIENCES` is set (default
+   `albedo-client,albedo-mobile`). Pull this repository so
+   `docker-compose.prod.yml` no longer passes the legacy variables, then check
+   the result with `prod config -q`.
+
+5. **Deploy auth, then the rest.**
+
+   ```bash
+   prod up --build -d auth-api
+   prod logs auth-api | grep -i flyway
+   ```
+
+   The log should show the schema baselined at version 1 and migrated to
+   version 2. Once `prod ps` reports auth-api healthy, rebuild the others:
+
+   ```bash
+   prod up --build -d
+   prod ps
+   ```
+
+   Novels applies its migrations and backfills chapter versions at startup.
+   Every service must report `healthy`.
+
+6. **Verify.**
+
+   ```bash
+   curl -fsS http://localhost:8081/oauth2/jwks    # one key with "kty":"RSA"
+   curl -fsS http://localhost:8000/health
+   curl -fsS http://localhost:8080/healthz
+   ```
+
+   Sign in through the frontend proxy, refresh, and call the catalog and an
+   authenticated novels route (replace the placeholders; keep secrets out of
+   shell history):
+
+   ```bash
+   curl -fsS -u 'albedo-client:<client secret>' \
+     -d grant_type=password -d username='<user>' --data-urlencode password='<password>' \
+     -d 'scope=read write' http://localhost:8080/api/oauth2/token
+   curl -fsS -u 'albedo-client:<client secret>' \
+     -d grant_type=refresh_token -d refresh_token='<refresh_token from above>' \
+     http://localhost:8080/api/oauth2/token
+   curl -fsS http://localhost:8080/api/novels
+   curl -fsS -H 'Authorization: Bearer <access_token>' http://localhost:8080/api/library
+   ```
+
+   Each call must succeed; the last one proves novels accepts the RSA-signed
+   token and its audience. Then sign in from a browser, reload a page to
+   confirm the session survives, and open the catalog and a chapter.
+   Access tokens issued by `v0.1.0` were HS256 and no longer verify, so
+   signed-in users may have to sign in again.
+
+7. **Clean up.** Delete `existing.sql`, `v1.sql`, and `V1__baseline.sql`.
+   Keep the database backup until the upgrade has been checked, then store or
+   delete it like any other backup; it contains account data.
+
+To roll back, restore `.env.production.v0.1.0`, check out the previous commit
+of this repository (it still passes the legacy variables), and run
+`prod up --build -d`. The auth migrations only add columns and the
+`flyway_schema_history` table, so `v0.1.0` starts on the migrated schema;
+novels migrations are also additive. Restore `mysql-backup-before-v0.2.0.sql`
+only if data must be rolled back too.
+
+#### Novels on AWS Lambda
+
+This stack runs the novels FastAPI server, which migrates at startup. A Lambda
+deployment of `albedo-novels-lambda-v0.2.0.zip` does not migrate at cold
+start:
+
+- Before switching the function code, run `migrate_mysql_database()` from
+  `albedo_novels_infrastructure.composition` once as a one-off job against the
+  deployed database (migrations plus the chapter version backfill from S3).
+- Give the function at least 1024 MB of memory and a 15 s timeout for cover
+  image processing.
+- Set `AUTH_AUDIENCES` instead of `AUTH_AUDIENCE`, and grant the role access to
+  the `covers/*` prefix of the bucket in addition to `novels/*` (see the
+  albedo-novels README).
 
 ## Local development getting started
 
