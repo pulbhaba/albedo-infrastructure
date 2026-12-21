@@ -43,6 +43,8 @@ services:
       ENCRYPT_SALT: ${ENCRYPT_SALT:?Set ENCRYPT_SALT in .env.production}
       # Base64 of 32 random bytes; encrypts stored MFA (TOTP) secrets. Keep it
       # stable and backed up: changing it makes enrolled MFA unusable.
+      # Never override the profile to dev: dev accepts a blank key and falls back
+      # to a publicly known one.
       APP_AUTH_MFA_ENCRYPTION_KEY: ${APP_AUTH_MFA_ENCRYPTION_KEY:?Set APP_AUTH_MFA_ENCRYPTION_KEY in .env.production}
       APP_AUTH_MFA_ISSUER: ${APP_AUTH_MFA_ISSUER:-Albedo}
       APP_AUTH_ISSUER: ${AUTH_ISSUER:?Set AUTH_ISSUER in .env.production}

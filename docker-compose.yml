@@ -35,8 +35,10 @@ services:
       APP_AUTH_MOBILE_CLIENT_ID: ${APP_AUTH_MOBILE_CLIENT_ID:-albedo-mobile}
       APP_AUTH_MOBILE_REDIRECT_URIS: ${APP_AUTH_MOBILE_REDIRECT_URIS:-org.akbo.albedo.novels:/oauth2redirect}
       APP_AUTH_MOBILE_SCOPES: ${APP_AUTH_MOBILE_SCOPES:-read,write}
-      # Not needed with the dev profile (auth generates a throwaway key). Set it
-      # when running another profile locally.
+      # Blank is allowed only with the dev profile, where auth falls back to a
+      # fixed, publicly known development key that protects nothing; MFA
+      # enrolled under it stops working once a real key is set. A non-blank
+      # invalid value fails startup. Set a real key for any other profile.
       APP_AUTH_MFA_ENCRYPTION_KEY: ${APP_AUTH_MFA_ENCRYPTION_KEY:-}
       APP_AUTH_MFA_ISSUER: ${APP_AUTH_MFA_ISSUER:-Albedo}
     volumes:
