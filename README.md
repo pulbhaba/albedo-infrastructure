@@ -478,21 +478,113 @@ the wider columns hold everything `v0.2.0` writes. Restore
 A Lambda deployment of `albedo-novels-lambda-v0.2.1.zip` needs no migration
 job; switch the function code.
 
-### Upgrading to the MFA release
+### Upgrading from v0.3.0 to v0.4.0
 
-The release that adds TOTP multi-factor authentication needs a new required
-secret. Before running `docker compose up`, generate the key and add it to
-`.env.production`; otherwise Compose refuses to start:
+This upgrade moves auth to `v0.4.0` and the frontend to `v0.4.1`; novels
+stays at `v0.2.1`. It adds TOTP multi-factor authentication (two-step
+sign-in). What changes for the deployment and for users:
 
-```bash
-openssl rand -base64 32
-# add the output as APP_AUTH_MFA_ENCRYPTION_KEY=<value> to .env.production
-```
+- **A new required secret.** Auth encrypts each user's TOTP secret with
+  `APP_AUTH_MFA_ENCRYPTION_KEY`. Compose refuses to start without it, so add
+  it to `.env.production` before `up` (see
+  [MFA encryption key](#mfa-encryption-key)). Keep it stable and back it up
+  with the JWT signing key; there is no rotation procedure yet.
+- **Auth runs Flyway `V4` at startup.** It creates the `user_mfa` and
+  `user_mfa_recovery_codes` tables and does not change existing tables. Back
+  up the database first anyway.
+- **Two-step sign-in is opt-in.** Users turn it on from the account page in
+  the web app (authenticator app plus ten single-use recovery codes). Once it
+  is on, every password sign-in asks for a code: the web app sign-in, the
+  password grant, and the hosted `/login` page used by the mobile apps, which
+  continues to `/login/mfa` on the auth origin. Turning it on signs the user's
+  other sessions out.
+- **Lost authenticator.** An administrator clears a user's MFA with the auth
+  `local-user mfa-reset --username <name>` command (see the albedo-auth
+  README); it also revokes the user's refresh tokens.
+- Novels has no change. Tokens issued by `v0.3.0` stay valid, so users stay
+  signed in.
 
-Keep the key stable and back it up with `.env.production` (see
-[MFA encryption key](#mfa-encryption-key)). Then set the new `AUTH_VERSION`
-and `FRONTEND_VERSION` and deploy as in the previous sections. Keep
-`SPRING_PROFILES_ACTIVE=prod`; do not override it to `dev`.
+Run every command from this directory on the server, with the `v0.3.0` stack
+still running (`prod` is the alias from
+[Upgrading from v0.1.0 to v0.2.0](#upgrading-from-v010-to-v020)):
+
+1. **Back up.** Dump both schemas and copy `.env.production`:
+
+   ```bash
+   prod exec -T mysql \
+     sh -c 'exec mysqldump --user=root --password="$MYSQL_ROOT_PASSWORD" --single-transaction --routines --databases "$MYSQL_DATABASE" "$NOVELS_MYSQL_DATABASE"' \
+     > mysql-backup-before-v0.4.0.sql
+   cp .env.production .env.production.v0.3.0
+   ```
+
+2. **Edit `.env.production`.** Generate the MFA key and add it:
+
+   ```bash
+   openssl rand -base64 32
+   # add the output as APP_AUTH_MFA_ENCRYPTION_KEY=<value>
+   ```
+
+   Store a copy of the key with your other backed-up secrets. Set
+   `AUTH_VERSION=v0.4.0` and `FRONTEND_VERSION=v0.4.1`, keep
+   `NOVELS_VERSION=v0.2.1` and `SPRING_PROFILES_ACTIVE=prod`, then check the
+   result with `prod config -q`.
+
+3. **Deploy auth, then the rest.**
+
+   ```bash
+   prod up --build -d auth-api
+   prod logs auth-api | grep -E 'DbMigrate'
+   ```
+
+   The log should show the `auth` schema migrating from version 3 to version
+   4 (`add mfa`) and `now at version v4`. Once `prod ps` reports auth-api
+   healthy, rebuild the others:
+
+   ```bash
+   prod up --build -d
+   prod ps
+   ```
+
+   Every service must report `healthy`.
+
+4. **Verify.** Run the checks from step 6 of
+   [Upgrading from v0.1.0 to v0.2.0](#upgrading-from-v010-to-v020): JWKS,
+   health, sign-in and refresh through the frontend proxy, and an
+   authenticated catalog and library call. Then, in a browser, sign in with a
+   test account, turn on two-step sign-in from the account page (scan the QR
+   code with the authenticator app), sign out, and sign in again with a code
+   from the app. The password grant for that account now asks for the code:
+
+   ```bash
+   # Without a code: 400 {"error":"mfa_required"}
+   curl -sS -u 'albedo-client:<client secret>' \
+     -d grant_type=password -d username='<user>' --data-urlencode password='<password>' \
+     -d 'scope=read write' http://localhost:8080/api/oauth2/token
+   # With the code the app shows now: 200 with tokens
+   curl -fsS -u 'albedo-client:<client secret>' \
+     -d grant_type=password -d username='<user>' --data-urlencode password='<password>' \
+     -d mfa_code='<code>' -d 'scope=read write' http://localhost:8080/api/oauth2/token
+   ```
+
+   Turn two-step sign-in off again afterwards if the account should not keep
+   it.
+
+To roll back, set `AUTH_VERSION=v0.3.0` and `FRONTEND_VERSION=v0.3.0` in
+the current `.env.production` and run `prod up --build -d`. Do not restore
+`.env.production.v0.3.0`: it has no `APP_AUTH_MFA_ENCRYPTION_KEY`, and this
+repository's Compose file refuses to start without it (`required variable
+APP_AUTH_MFA_ENCRYPTION_KEY is missing a value: Set
+APP_AUTH_MFA_ENCRYPTION_KEY in .env.production`). Keep the key after a
+rollback; the stored MFA secrets need it.
+
+Auth `v0.3.0` starts on the `V4` schema: Flyway logs a warning that the
+schema version (4) is newer than its latest migration (3) and continues.
+`v0.3.0` does not know about MFA, so **users who turned on two-step sign-in
+sign in with their password alone until auth is upgraded again**. Their MFA
+settings are kept and apply again to new sign-ins after the upgrade, but a
+session or refresh token obtained during the rollback keeps working without a
+code until it expires or the user signs out. Restore
+`mysql-backup-before-v0.4.0.sql` only if data must be rolled back too.
 
 ## Local development getting started
 
