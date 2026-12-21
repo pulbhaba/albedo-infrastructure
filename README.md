@@ -663,6 +663,33 @@ no data restore is needed. MFA resets made on `v0.5.0` stay in effect: those
 users sign in with the password alone until they set up two-step sign-in
 again.
 
+### Upgrading the frontend from v0.5.0 to v0.5.1
+
+This upgrade changes only the frontend, from `v0.5.0` to `v0.5.1`; auth stays
+at `v0.5.0` and novels at `v0.2.1`. There is no schema change and no new
+setting. Times from the auth service (the admin user page's Created and
+Updated, and when a writer request was resolved) now show in the viewer's
+time zone; before, they showed the UTC clock time.
+
+1. **Edit `.env.production`.** Copy it first
+   (`cp .env.production .env.production.v0.5.0`), set
+   `FRONTEND_VERSION=v0.5.1`, then check the result with `prod config -q`.
+
+2. **Deploy.**
+
+   ```bash
+   prod up --build -d frontend
+   prod ps
+   ```
+
+   Every service must report `healthy`.
+
+3. **Verify.** Sign in to the web app as an administrator and open a user
+   you changed recently: Created and Updated show your local time, not UTC.
+
+To roll back, restore `.env.production.v0.5.0` and run
+`prod up --build -d frontend`. No data is affected.
+
 ## Local development getting started
 
 1. Clone the workspace using the Albedo manifest. The auth and novels source
