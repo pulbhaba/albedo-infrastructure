@@ -748,9 +748,15 @@ and returns to the app. Deployments with auth on port 443 see no change.
 
    Every service must report `healthy`.
 
-3. **Verify.** Without a session, open
-   `<AUTH_ISSUER>/oauth2/authorize?response_type=code&client_id=albedo-mobile&scope=read%20write&redirect_uri=org.akbo.albedo.novels:/oauth2redirect&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256`
-   with `curl -sI`: the `location` header is `<AUTH_ISSUER>/login`.
+3. **Verify.** Request the authorization endpoint without a session (a GET;
+   `curl -I` sends HEAD, which this endpoint does not answer with a redirect):
+
+   ```bash
+   curl -s -o /dev/null -D - "$AUTH_ISSUER/oauth2/authorize?response_type=code&client_id=albedo-mobile&scope=read%20write&redirect_uri=org.akbo.albedo.novels:/oauth2redirect&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256"
+   ```
+
+   The response is `302` with `location: <AUTH_ISSUER>/login`, including the
+   issuer's port.
 
 To roll back, restore `.env.production.v0.5.0` and run
 `prod up --build -d auth-api`. No data is affected.
