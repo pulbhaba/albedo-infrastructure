@@ -480,7 +480,7 @@ job; switch the function code.
 
 ### Upgrading from v0.3.0 to v0.4.0
 
-This upgrade moves auth to `v0.4.0` and the frontend to `v0.4.0`; novels
+This upgrade moves auth to `v0.4.0` and the frontend to `v0.4.1`; novels
 stays at `v0.2.1`. It adds TOTP multi-factor authentication (two-step
 sign-in). What changes for the deployment and for users:
 
@@ -525,7 +525,7 @@ still running (`prod` is the alias from
    ```
 
    Store a copy of the key with your other backed-up secrets. Set
-   `AUTH_VERSION=v0.4.0` and `FRONTEND_VERSION=v0.4.0`, keep
+   `AUTH_VERSION=v0.4.0` and `FRONTEND_VERSION=v0.4.1`, keep
    `NOVELS_VERSION=v0.2.1` and `SPRING_PROFILES_ACTIVE=prod`, then check the
    result with `prod config -q`.
 
@@ -551,18 +551,39 @@ still running (`prod` is the alias from
    [Upgrading from v0.1.0 to v0.2.0](#upgrading-from-v010-to-v020): JWKS,
    health, sign-in and refresh through the frontend proxy, and an
    authenticated catalog and library call. Then, in a browser, sign in with a
-   test account, turn on two-step sign-in from the account page, sign out,
-   and sign in again with a code from the authenticator app. Turn it off again
-   afterwards if the account should not keep it.
+   test account, turn on two-step sign-in from the account page (scan the QR
+   code with the authenticator app), sign out, and sign in again with a code
+   from the app. The password grant for that account now asks for the code:
 
-To roll back, restore `.env.production.v0.3.0` and run `prod up --build -d`.
+   ```bash
+   # Without a code: 400 {"error":"mfa_required"}
+   curl -sS -u 'albedo-client:<client secret>' \
+     -d grant_type=password -d username='<user>' --data-urlencode password='<password>' \
+     -d 'scope=read write' http://localhost:8080/api/oauth2/token
+   # With the code the app shows now: 200 with tokens
+   curl -fsS -u 'albedo-client:<client secret>' \
+     -d grant_type=password -d username='<user>' --data-urlencode password='<password>' \
+     -d mfa_code='<code>' -d 'scope=read write' http://localhost:8080/api/oauth2/token
+   ```
+
+   Turn two-step sign-in off again afterwards if the account should not keep
+   it.
+
+To roll back, set `AUTH_VERSION=v0.3.0` and `FRONTEND_VERSION=v0.3.0` in
+the current `.env.production` and run `prod up --build -d`. Do not restore
+`.env.production.v0.3.0`: it has no `APP_AUTH_MFA_ENCRYPTION_KEY`, and this
+repository's Compose file refuses to start without it (`required variable
+APP_AUTH_MFA_ENCRYPTION_KEY is missing a value`). Keep the key after a
+rollback; the stored MFA secrets need it.
+
 Auth `v0.3.0` starts on the `V4` schema: Flyway logs a warning that the
 schema version (4) is newer than its latest migration (3) and continues.
 `v0.3.0` does not know about MFA, so **users who turned on two-step sign-in
-sign in with their password alone until auth is upgraded again**; their MFA
-settings are kept and apply again after the upgrade. Restore
-`mysql-backup-before-v0.4.0.sql` only if data must be rolled back too. Keep
-the MFA key even after a rollback: the stored secrets need it.
+sign in with their password alone until auth is upgraded again**. Their MFA
+settings are kept and apply again to new sign-ins after the upgrade, but a
+session or refresh token obtained during the rollback keeps working without a
+code until it expires or the user signs out. Restore
+`mysql-backup-before-v0.4.0.sql` only if data must be rolled back too.
 
 ## Local development getting started
 
