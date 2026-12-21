@@ -761,6 +761,46 @@ and returns to the app. Deployments with auth on port 443 see no change.
 To roll back, restore `.env.production.v0.5.0` and run
 `prod up --build -d auth-api`. No data is affected.
 
+### Upgrading auth from v0.5.1 to v0.6.0
+
+This upgrade changes only auth, from `v0.5.1` to `v0.6.0`; novels stays at
+`v0.2.1` and the frontend at `v0.6.0`. There is no schema migration. On its
+first start, auth registers the `albedo-cli` public PKCE client for the
+[albedo command-line tool](#albedo-command-line-tool) when the row is absent;
+existing clients and sessions are unchanged.
+
+1. **Edit `.env.production`.** Copy it first
+   (`cp .env.production .env.production.v0.5.1`), set
+   `AUTH_VERSION=v0.6.0`, and add `albedo-cli` to `AUTH_AUDIENCES`
+   (`AUTH_AUDIENCES=albedo-client,albedo-mobile,albedo-cli`). The
+   `APP_AUTH_CLI_*` settings are optional; their defaults match
+   `.env.production.example`. Check the result with `prod config -q`.
+
+2. **Deploy.** Novels is recreated only to pick up the new audience list.
+
+   ```bash
+   prod up --build -d auth-api novels-api
+   prod ps
+   ```
+
+   Every service must report `healthy`.
+
+3. **Verify.** Request the authorization endpoint for the new client with a
+   loopback redirect on an arbitrary port (a GET; `curl -I` sends HEAD):
+
+   ```bash
+   curl -s -o /dev/null -D - "$AUTH_ISSUER/oauth2/authorize?response_type=code&client_id=albedo-cli&scope=read%20write&redirect_uri=http://127.0.0.1:53682/callback&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256"
+   ```
+
+   The response is `302` with `location: <AUTH_ISSUER>/login`. An unknown
+   client or rejected redirect URI answers `400` instead. Then sign in with
+   `albedo login` and run `albedo novels list` to confirm novels accepts the
+   token.
+
+To roll back, restore `.env.production.v0.5.1` and run
+`prod up --build -d auth-api novels-api`. The `albedo-cli` row stays in the
+`auth` database and is unused by `v0.5.1`; no other data is affected.
+
 ## Local development getting started
 
 1. Clone the workspace using the Albedo manifest. The auth and novels source
@@ -858,6 +898,10 @@ the services but does not delete Docker volumes.
   client settings.
 - `APP_AUTH_MOBILE_CLIENT_ID`, `APP_AUTH_MOBILE_REDIRECT_URIS`, and
   `APP_AUTH_MOBILE_SCOPES`: Public PKCE client settings for the native apps.
+- `APP_AUTH_CLI_CLIENT_ID`, `APP_AUTH_CLI_REDIRECT_URIS`, and
+  `APP_AUTH_CLI_SCOPES`: Public PKCE client settings for the albedo
+  command-line tool (auth `v0.6.0` or later; see
+  [Albedo command-line tool](#albedo-command-line-tool)).
 - `APP_AUTH_MFA_ENCRYPTION_KEY` and `APP_AUTH_MFA_ISSUER`: MFA settings. The
   key may be blank only with the `dev` profile, where auth falls back to a
   fixed, publicly known development key that protects nothing (MFA enrolled
@@ -888,7 +932,8 @@ same machine.
   settings. `AUTH_ISSUER` must match the public `iss` claim in access tokens.
   `AUTH_AUDIENCES` is a comma-separated list of accepted client IDs (auth sets
   the token `aud` claim to the requesting client); the default
-  `albedo-client,albedo-mobile` accepts web and mobile tokens. It replaces the
+  `albedo-client,albedo-mobile,albedo-cli` accepts web, mobile, and
+  command-line tool tokens. It replaces the
   legacy single-value `AUTH_AUDIENCE`, which local Compose no longer passes.
   `AUTH_JWKS_URL` uses the internal `auth-api` service name.
 - Compose sets `NOVELS_DB_URL` to the `novels` schema on the shared MySQL
@@ -968,6 +1013,59 @@ Issuer and host considerations:
 - For a physical device on the LAN, use the host's LAN address for both
   services and set `AUTH_ISSUER` to that auth origin (as for other browsers;
   see [Auth API](#auth-api)).
+
+## Albedo command-line tool
+
+The albedo command-line tool (`albedo`) signs in with the `albedo-cli` public
+PKCE client and edits the signed-in writer's own novels. It is not a Compose
+service. On startup, auth `v0.6.0` or later registers the client from these
+settings (defaults in both Compose files and the environment examples):
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `APP_AUTH_CLI_CLIENT_ID` | `albedo-cli` | Public client ID (no secret; PKCE `S256` required). |
+| `APP_AUTH_CLI_REDIRECT_URIS` | `http://127.0.0.1/callback` | Comma-separated redirect URIs. The tool listens on a loopback port and sends `http://127.0.0.1:<port>/callback`; auth ignores the port of a loopback redirect (RFC 8252), so any port matches. |
+| `APP_AUTH_CLI_SCOPES` | `read,write` | Allowed scopes. OIDC is not enabled, so do not request `openid`. |
+
+As with the mobile client, auth registers the client only when it is absent
+from the `auth` database. An existing database gets the `albedo-cli` row on
+the first start of auth `v0.6.0`; changing these values later has no effect
+until the stored `oauth2_registered_client` row is updated or deleted.
+
+Novels rejects command-line tool tokens unless `AUTH_AUDIENCES` includes
+`albedo-cli`. The Compose default includes it, but a `.env` or
+`.env.production` that sets `AUTH_AUDIENCES` explicitly must add it.
+
+The tool needs two base URLs:
+
+- `auth_base_url`: the direct auth origin, which is the issuer
+  (`AUTH_ISSUER`). Sign-in, token exchange, and logout use
+  `/oauth2/authorize`, `/oauth2/token`, `/oauth2/revoke`, and `/user/...`
+  under this origin, so do not use the frontend `/api` proxy here. Locally
+  this is `http://localhost:8080`; in production it is the TLS auth origin
+  from `AUTH_ISSUER` (for example `https://<host>:8443`).
+- `api_base_url`: the novels API root, without an `/api` suffix when called
+  directly. Locally this is `http://localhost:8000`; in production use the
+  frontend proxy, `https://<host>/api`, which forwards `/api/manuscripts`,
+  `/api/genres`, and `/api/covers` to novels.
+
+Example `~/.config/albedo/config.toml`:
+
+```toml
+default_profile = "local"
+
+[profiles.local]
+auth_base_url = "http://localhost:8080"
+api_base_url  = "http://localhost:8000"
+
+[profiles.prod]
+auth_base_url = "https://<host>:8443"
+api_base_url  = "https://<host>/api"
+# client_id = "albedo-cli"   # optional; set it only if APP_AUTH_CLI_CLIENT_ID differs
+```
+
+Writer operations need an account with the `ROLE_EDITOR` role; other accounts
+can sign in but novels answers `403` to manuscript changes.
 
 ## Notes
 

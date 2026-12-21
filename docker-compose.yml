@@ -35,6 +35,9 @@ services:
       APP_AUTH_MOBILE_CLIENT_ID: ${APP_AUTH_MOBILE_CLIENT_ID:-albedo-mobile}
       APP_AUTH_MOBILE_REDIRECT_URIS: ${APP_AUTH_MOBILE_REDIRECT_URIS:-org.akbo.albedo.novels:/oauth2redirect}
       APP_AUTH_MOBILE_SCOPES: ${APP_AUTH_MOBILE_SCOPES:-read,write}
+      APP_AUTH_CLI_CLIENT_ID: ${APP_AUTH_CLI_CLIENT_ID:-albedo-cli}
+      APP_AUTH_CLI_REDIRECT_URIS: ${APP_AUTH_CLI_REDIRECT_URIS:-http://127.0.0.1/callback}
+      APP_AUTH_CLI_SCOPES: ${APP_AUTH_CLI_SCOPES:-read,write}
       # Blank is allowed only with the dev profile, where auth falls back to a
       # fixed, publicly known development key that protects nothing; MFA
       # enrolled under it stops working once a real key is set. A non-blank
@@ -72,8 +75,9 @@ services:
       HOST: 0.0.0.0
       PORT: ${NOVELS_CONTAINER_PORT:-8000}
       AUTH_ISSUER: ${AUTH_ISSUER:-http://localhost:8080}
-      # Comma-separated client IDs whose tokens novels accepts (web and mobile).
-      AUTH_AUDIENCES: ${AUTH_AUDIENCES:-albedo-client,albedo-mobile}
+      # Comma-separated client IDs whose tokens novels accepts (web, mobile,
+      # and the albedo command-line tool).
+      AUTH_AUDIENCES: ${AUTH_AUDIENCES:-albedo-client,albedo-mobile,albedo-cli}
       AUTH_JWKS_URL: ${AUTH_JWKS_URL:-http://auth-api:8080/oauth2/jwks}
       NOVELS_DB_URL: "mysql+mysqlconnector://root:${MYSQL_ROOT_PASSWORD:-test_pass}@mysql:3306/${NOVELS_MYSQL_DATABASE:-novels}"
       NOVELS_CHAPTER_CONTENT_DIR: ${NOVELS_CHAPTER_CONTENT_DIR:-/var/lib/albedo/novels/chapter-content}

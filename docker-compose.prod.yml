@@ -55,6 +55,9 @@ services:
       APP_AUTH_MOBILE_CLIENT_ID: ${APP_AUTH_MOBILE_CLIENT_ID:-albedo-mobile}
       APP_AUTH_MOBILE_REDIRECT_URIS: ${APP_AUTH_MOBILE_REDIRECT_URIS:-org.akbo.albedo.novels:/oauth2redirect}
       APP_AUTH_MOBILE_SCOPES: ${APP_AUTH_MOBILE_SCOPES:-read,write}
+      APP_AUTH_CLI_CLIENT_ID: ${APP_AUTH_CLI_CLIENT_ID:-albedo-cli}
+      APP_AUTH_CLI_REDIRECT_URIS: ${APP_AUTH_CLI_REDIRECT_URIS:-http://127.0.0.1/callback}
+      APP_AUTH_CLI_SCOPES: ${APP_AUTH_CLI_SCOPES:-read,write}
       # Read X-Forwarded-For / X-Forwarded-Proto only from the frontend nginx
       # container (its fixed address on the default network below). Tomcat
       # matches this Java regular expression against the whole peer address.
@@ -89,8 +92,9 @@ services:
       HOST: 0.0.0.0
       PORT: 8000
       AUTH_ISSUER: ${AUTH_ISSUER:?Set AUTH_ISSUER in .env.production}
-      # Comma-separated client IDs whose tokens novels accepts (web and mobile).
-      AUTH_AUDIENCES: ${AUTH_AUDIENCES:-albedo-client,albedo-mobile}
+      # Comma-separated client IDs whose tokens novels accepts (web, mobile,
+      # and the albedo command-line tool).
+      AUTH_AUDIENCES: ${AUTH_AUDIENCES:-albedo-client,albedo-mobile,albedo-cli}
       AUTH_JWKS_URL: http://auth-api:8080/oauth2/jwks
       NOVELS_DB_URL: "mysql+mysqlconnector://root:${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env.production}@mysql:3306/${NOVELS_MYSQL_DATABASE:-novels}"
       NOVELS_CHAPTER_CONTENT_DIR: /var/lib/albedo/novels/chapter-content
