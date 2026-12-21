@@ -50,7 +50,8 @@ stack uses the installable wheel with its `local` extra.
 2. Set `AUTH_VERSION`, `NOVELS_VERSION`, and `FRONTEND_VERSION` to the desired
    published release tags.
 3. Replace `MYSQL_ROOT_PASSWORD`, `APP_AUTH_CLIENT_SECRET`, `ENCRYPT_SECRET`,
-   and `ENCRYPT_SALT` with strong values. The environment file is ignored by Git and must not be committed.
+   `ENCRYPT_SALT`, and `APP_AUTH_MFA_ENCRYPTION_KEY` with strong values (see
+   [MFA encryption key](#mfa-encryption-key)). The environment file is ignored by Git and must not be committed.
    Compose embeds the MySQL password directly in `NOVELS_DB_URL`, so choose a
    URL-safe password using letters, digits, `-`, `_`, `.`, or `~`.
 4. Create the JWT signing key outside this repository and set
@@ -204,6 +205,24 @@ To rotate the key:
 3. After the access-token lifetime (one hour by default) plus the novels-api
    JWKS cache time, recreate auth-api without the override file:
    `docker compose -f docker-compose.prod.yml --env-file .env.production up -d auth-api`.
+
+### MFA encryption key
+
+Auth encrypts each user's TOTP secret at rest with `APP_AUTH_MFA_ENCRYPTION_KEY`,
+a required production secret: Compose refuses to start without it.
+
+- Generate it once: `openssl rand -base64 32` (Base64 of 32 random bytes), and
+  put it in `.env.production`.
+- Keep it stable and back it up with `.env.production` and the JWT signing
+  key. Losing or changing it makes every enrolled user's MFA unusable, and
+  there is no rotation procedure yet; do not change it on a live database.
+- Never override `SPRING_PROFILES_ACTIVE` to `dev` in production: the dev
+  profile accepts a blank key and falls back to a publicly known one.
+- `APP_AUTH_MFA_ISSUER` (optional, default `Albedo`) is the label authenticator
+  apps show.
+- The hosted MFA page `/login/mfa` is served by auth like `/login`, so clients
+  reach it on the auth origin (`AUTH_ISSUER`); the frontend nginx does not
+  proxy `/login` paths.
 
 ### Frontend runtime configuration
 
@@ -459,6 +478,22 @@ the wider columns hold everything `v0.2.0` writes. Restore
 A Lambda deployment of `albedo-novels-lambda-v0.2.1.zip` needs no migration
 job; switch the function code.
 
+### Upgrading to the MFA release
+
+The release that adds TOTP multi-factor authentication needs a new required
+secret. Before running `docker compose up`, generate the key and add it to
+`.env.production`; otherwise Compose refuses to start:
+
+```bash
+openssl rand -base64 32
+# add the output as APP_AUTH_MFA_ENCRYPTION_KEY=<value> to .env.production
+```
+
+Keep the key stable and back it up with `.env.production` (see
+[MFA encryption key](#mfa-encryption-key)). Then set the new `AUTH_VERSION`
+and `FRONTEND_VERSION` and deploy as in the previous sections. Keep
+`SPRING_PROFILES_ACTIVE=prod`; do not override it to `dev`.
+
 ## Local development getting started
 
 1. Clone the workspace using the Albedo manifest. The auth and novels source
@@ -556,6 +591,12 @@ the services but does not delete Docker volumes.
   client settings.
 - `APP_AUTH_MOBILE_CLIENT_ID`, `APP_AUTH_MOBILE_REDIRECT_URIS`, and
   `APP_AUTH_MOBILE_SCOPES`: Public PKCE client settings for the native apps.
+- `APP_AUTH_MFA_ENCRYPTION_KEY` and `APP_AUTH_MFA_ISSUER`: MFA settings. The
+  key may be blank only with the `dev` profile, where auth falls back to a
+  fixed, publicly known development key that protects nothing (MFA enrolled
+  under it stops working once a real key is set). A non-blank invalid value
+  fails startup. Set a real key (`openssl rand -base64 32`) to run another
+  profile locally. The issuer is the authenticator label (default `Albedo`).
 
 With the `dev` profile and no key configured, auth-api generates a JWT signing
 key on first start at `/app/data/jwt-signing-key.pem`. Compose keeps that
