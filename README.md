@@ -586,6 +586,83 @@ session or refresh token obtained during the rollback keeps working without a
 code until it expires or the user signs out. Restore
 `mysql-backup-before-v0.4.0.sql` only if data must be rolled back too.
 
+### Upgrading from v0.4.x to v0.5.0
+
+This upgrade moves auth from `v0.4.0` to `v0.5.0` and the frontend from
+`v0.4.0` or `v0.4.1` to `v0.5.0`; novels stays at `v0.2.1`. There is no
+schema migration and no new setting: only the two versions change in
+`.env.production`. What changes for the deployment and for users:
+
+- **Administrators can reset two-step sign-in.** On the admin user page, a
+  user with two-step sign-in shows "Reset two-step sign-in". It removes the
+  user's authenticator secret and recovery codes and ends their sessions; the
+  user then signs in with the password alone and can set it up again. Use it
+  when a user has lost both the authenticator and the recovery codes (the
+  auth `local-user mfa-reset` command remains for when no administrator can
+  sign in). An administrator cannot reset their own account here.
+- **The password grant answers `400 invalid_grant` for bad credentials.** A
+  wrong password, an unknown user and a locked or disabled account now answer
+  `400 {"error":"invalid_grant"}` instead of `401` with an empty body.
+  `mfa_required` and `invalid_mfa_code` are unchanged. The web app and the
+  mobile apps (hosted login) need no change; update any other client that
+  calls `/oauth2/token` with `grant_type=password` and checks for `401`.
+- **Lockout counts each failed sign-in once.** Before, one wrong password
+  through the password grant counted as two failed attempts, so accounts
+  locked after fewer tries than configured.
+- Tokens issued by `v0.4.x` stay valid, so users stay signed in.
+
+Run every command from this directory on the server, with the `v0.4.x` stack
+still running (`prod` is the alias from
+[Upgrading from v0.1.0 to v0.2.0](#upgrading-from-v010-to-v020)):
+
+1. **Back up.** No migration runs, but take the usual dump and copy
+   `.env.production`:
+
+   ```bash
+   prod exec -T mysql \
+     sh -c 'exec mysqldump --user=root --password="$MYSQL_ROOT_PASSWORD" --single-transaction --routines --databases "$MYSQL_DATABASE" "$NOVELS_MYSQL_DATABASE"' \
+     > mysql-backup-before-v0.5.0.sql
+   cp .env.production .env.production.v0.4
+   ```
+
+2. **Edit `.env.production`.** Set `AUTH_VERSION=v0.5.0` and
+   `FRONTEND_VERSION=v0.5.0`, keep `NOVELS_VERSION=v0.2.1` and the MFA key,
+   then check the result with `prod config -q`.
+
+3. **Deploy.**
+
+   ```bash
+   prod up --build -d
+   prod ps
+   ```
+
+   Every service must report `healthy`. `prod logs auth-api | grep -E
+   'DbMigrate'` reports the schema up to date at version 4.
+
+4. **Verify.** Run the checks from step 6 of
+   [Upgrading from v0.1.0 to v0.2.0](#upgrading-from-v010-to-v020): JWKS,
+   health, sign-in and refresh through the frontend proxy, and an
+   authenticated catalog and library call. A wrong password on the password
+   grant now answers `400`:
+
+   ```bash
+   # 400 {"error":"invalid_grant"}
+   curl -sS -u 'albedo-client:<client secret>' \
+     -d grant_type=password -d username='<user>' --data-urlencode password='wrong' \
+     -d 'scope=read write' http://localhost:8080/api/oauth2/token
+   ```
+
+   This counts as one failed attempt for that account. Then sign in to the
+   web app as an administrator, open a test user that has two-step sign-in
+   on, and check the page shows "Two-step sign-in" as on with the "Reset
+   two-step sign-in" action. Reset it only for a test account.
+
+To roll back, restore `.env.production.v0.4` (it has the same MFA key and the
+previous versions) and run `prod up --build -d`. The schema is unchanged, so
+no data restore is needed. MFA resets made on `v0.5.0` stay in effect: those
+users sign in with the password alone until they set up two-step sign-in
+again.
+
 ## Local development getting started
 
 1. Clone the workspace using the Albedo manifest. The auth and novels source
