@@ -573,7 +573,8 @@ To roll back, set `AUTH_VERSION=v0.3.0` and `FRONTEND_VERSION=v0.3.0` in
 the current `.env.production` and run `prod up --build -d`. Do not restore
 `.env.production.v0.3.0`: it has no `APP_AUTH_MFA_ENCRYPTION_KEY`, and this
 repository's Compose file refuses to start without it (`required variable
-APP_AUTH_MFA_ENCRYPTION_KEY is missing a value`). Keep the key after a
+APP_AUTH_MFA_ENCRYPTION_KEY is missing a value: Set
+APP_AUTH_MFA_ENCRYPTION_KEY in .env.production`). Keep the key after a
 rollback; the stored MFA secrets need it.
 
 Auth `v0.3.0` starts on the `V4` schema: Flyway logs a warning that the
