@@ -690,6 +690,35 @@ time zone; before, they showed the UTC clock time.
 To roll back, restore `.env.production.v0.5.0` and run
 `prod up --build -d frontend`. No data is affected.
 
+### Upgrading the frontend from v0.5.1 to v0.6.0
+
+This upgrade changes only the frontend, from `v0.5.1` to `v0.6.0`; auth stays
+at `v0.5.0` and novels at `v0.2.1`. There is no schema change and no new
+setting. The web app now serves the Literata (serif) and Inter (sans-serif)
+reading fonts, with Noto Sinhala for Sinhala text, from its own bundle instead
+of relying on device fonts; no font is loaded from a third-party CDN. The
+browser tab shows the Siththara logo instead of the default favicon.
+
+1. **Edit `.env.production`.** Copy it first
+   (`cp .env.production .env.production.v0.5.1`), set
+   `FRONTEND_VERSION=v0.6.0`, then check the result with `prod config -q`.
+
+2. **Deploy.**
+
+   ```bash
+   prod up --build -d frontend
+   prod ps
+   ```
+
+   Every service must report `healthy`.
+
+3. **Verify.** Open the web app and a chapter in the reader: serif text
+   uses Literata, and the browser's network panel shows the `.woff2` font
+   files loading from the app's own origin with `200`.
+
+To roll back, restore `.env.production.v0.5.1` and run
+`prod up --build -d frontend`. No data is affected.
+
 ## Local development getting started
 
 1. Clone the workspace using the Albedo manifest. The auth and novels source
