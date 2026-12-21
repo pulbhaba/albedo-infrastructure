@@ -150,6 +150,13 @@ the containers attached to it.
 Auth reads `APP_AUTH_TRUSTED_PROXIES` from `v0.2.0`. Release `v0.1.0` ignores
 it and sees every browser request as coming from nginx.
 
+Auth ignores `X-Forwarded-Host` and `X-Forwarded-Port`. A request a trusted
+proxy forwards as HTTPS keeps the host name of its `Host` header and gets port
+443, or, from auth `v0.5.1`, the port of `AUTH_ISSUER` when that is an `https`
+URL with an explicit port. A TLS proxy that publishes auth on another port (for
+example `https://<host>:8443`) therefore needs `v0.5.1` or later; earlier
+releases redirect the hosted login to port 443.
+
 ### JWT signing key
 
 Auth signs access tokens with an RSA private key, and novels-api verifies them
@@ -718,6 +725,41 @@ browser tab shows the Siththara logo instead of the default favicon.
 
 To roll back, restore `.env.production.v0.5.1` and run
 `prod up --build -d frontend`. No data is affected.
+
+### Upgrading auth from v0.5.0 to v0.5.1
+
+This upgrade changes only auth, from `v0.5.0` to `v0.5.1`; novels stays at
+`v0.2.1` and the frontend at `v0.6.0`. There is no schema change and no new
+setting. Behind a TLS proxy that publishes auth on a port other than 443, the
+hosted login redirect and the return to `/oauth2/authorize` after sign-in now
+keep the `AUTH_ISSUER` port, so mobile PKCE sign-in reaches the hosted login
+and returns to the app. Deployments with auth on port 443 see no change.
+
+1. **Edit `.env.production`.** Copy it first
+   (`cp .env.production .env.production.v0.5.0`), set
+   `AUTH_VERSION=v0.5.1`, then check the result with `prod config -q`.
+
+2. **Deploy.**
+
+   ```bash
+   prod up --build -d auth-api
+   prod ps
+   ```
+
+   Every service must report `healthy`.
+
+3. **Verify.** Request the authorization endpoint without a session (a GET;
+   `curl -I` sends HEAD, which this endpoint does not answer with a redirect):
+
+   ```bash
+   curl -s -o /dev/null -D - "$AUTH_ISSUER/oauth2/authorize?response_type=code&client_id=albedo-mobile&scope=read%20write&redirect_uri=org.akbo.albedo.novels:/oauth2redirect&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256"
+   ```
+
+   The response is `302` with `location: <AUTH_ISSUER>/login`, including the
+   issuer's port.
+
+To roll back, restore `.env.production.v0.5.0` and run
+`prod up --build -d auth-api`. No data is affected.
 
 ## Local development getting started
 
