@@ -23,7 +23,9 @@ services:
     ports:
       - "${AUTH_HOST_PORT:-8080}:8080"
     environment:
-      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
+      # dev plus the albedo profile from the albedo-auth overlay (mounted below);
+      # without albedo eXplosion registers no OAuth client.
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev,albedo}
       SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:mysql://mysql:3306/auth}
       SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:-root}
       SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:-test_pass}
@@ -49,14 +51,15 @@ services:
       # relative to the working directory (/app) when none is configured. Keep
       # it in a volume so issued tokens survive container recreation.
       - auth-data:/app/data
+      # Albedo's configuration for eXplosion (the albedo-auth repository).
+      - ../backend/albedo-auth/config:/app/config:ro
     depends_on:
       mysql:
         condition: service_healthy
     healthcheck:
-      # The image is Alpine without curl, so use busybox wget. Actuator health
-      # is not exposed anonymously; the public JWKS endpoint answers once the
-      # authorization server is ready to serve token verification keys.
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/oauth2/jwks"]
+      # The image is Alpine without curl, so use busybox wget. The readiness
+      # probe is anonymous and answers 200 once the service can take traffic.
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/actuator/health/readiness"]
       interval: 10s
       timeout: 5s
       retries: 12

@@ -30,11 +30,16 @@ Alpine runtime base, so rebuilding it picks up published OS security fixes.
 
 | Service | Compose variable | Release asset |
 | --- | --- | --- |
-| Auth API | `AUTH_VERSION` | `albedo-auth-<version>.jar` |
+| Auth API | `AUTH_VERSION` | `albedo-auth-<version>.tar.gz` (then `explosion-<tag>.jar`) |
 | Novels API | `NOVELS_VERSION` | `albedo_novel_service-<version-without-v>-py3-none-any.whl` |
 | Frontend | `FRONTEND_VERSION` | `albedo-fe-<version>.tar.gz` |
 
-The release tag is the version value, for example `v0.1.0`. The versions are
+The release tag is the version value, for example `v0.1.0`. The auth service
+is [eXplosion](https://github.com/pulbhaba/eXplosion), a generic identity
+provider; `AUTH_VERSION` names an
+[albedo-auth](https://github.com/pulbhaba/albedo-auth) release, which holds
+Albedo's configuration (the `albedo` profile) and pins the eXplosion release
+it runs on. The image build verifies both downloads. The versions are
 independent so one service can be upgraded without rebuilding the others.
 Novels releases also publish a Lambda ZIP for AWS deployments; the home-server
 stack uses the installable wheel with its `local` extra.
@@ -303,12 +308,12 @@ alias prod='docker compose -f docker-compose.prod.yml --env-file .env.production
 
 2. **Check the auth schema against `V1`.** Flyway adopts the existing schema as
    version 1 without comparing it, so compare it first (the check from
-   `docs/13_Database_Migrations_v1.md` in albedo-auth, run inside the MySQL
+   `docs/13_Database_Migrations_v1.md` in eXplosion, run inside the MySQL
    container):
 
    ```bash
    curl -fsSL -o V1__baseline.sql \
-     https://raw.githubusercontent.com/pulbhaba/albedo-auth/v0.2.0/auth-api/src/main/resources/db/migration/V1__baseline.sql
+     https://raw.githubusercontent.com/pulbhaba/eXplosion/v0.2.0/auth-api/src/main/resources/db/migration/V1__baseline.sql
    prod exec -T mysql sh -c 'exec mysqldump --user=root --password="$MYSQL_ROOT_PASSWORD" --no-data --skip-comments --compact "$MYSQL_DATABASE"' \
      | sed -E 's/ AUTO_INCREMENT=[0-9]+//' > existing.sql
    prod exec -T mysql sh -c 'exec mysql --user=root --password="$MYSQL_ROOT_PASSWORD" -e "CREATE DATABASE auth_v1_check"'
@@ -506,7 +511,7 @@ sign-in). What changes for the deployment and for users:
   continues to `/login/mfa` on the auth origin. Turning it on signs the user's
   other sessions out.
 - **Lost authenticator.** An administrator clears a user's MFA with the auth
-  `local-user mfa-reset --username <name>` command (see the albedo-auth
+  `local-user mfa-reset --username <name>` command (see the eXplosion
   README); it also revokes the user's refresh tokens.
 - Novels has no change. Tokens issued by `v0.3.0` stay valid, so users stay
   signed in.
@@ -801,11 +806,72 @@ To roll back, restore `.env.production.v0.5.1` and run
 `prod up --build -d auth-api novels-api`. The `albedo-cli` row stays in the
 `auth` database and is unused by `v0.5.1`; no other data is affected.
 
+### Upgrading auth from v0.6.0 to albedo-auth v0.1.0 (eXplosion v0.7.0)
+
+The auth service is now eXplosion, and `AUTH_VERSION` names an albedo-auth
+release instead of an auth jar: albedo-auth `v0.1.0` pins eXplosion `v0.7.0`.
+Novels and the frontend are unchanged. Albedo keeps its clients, roles,
+redirects and token subjects through the `albedo` profile, so issued tokens
+stay valid. What changes on the first start:
+
+- Flyway runs migrations `V5` to `V8`: an opaque `subject` per user, the
+  Spring Session tables, roles stored as strings, and email verification
+  tables. They change the schema, so rolling back means restoring the backup.
+- Sign-in sessions move to the database and the session cookie becomes
+  `SESSION`; anyone in the middle of a hosted sign-in starts again.
+- Passwords are rehashed with Argon2id the next time each user signs in.
+- The `prod` profile refuses to start while a development fallback is in use:
+  it lists every problem at once in the log.
+- Social sign-in links to an existing account only when the provider reports a
+  verified email that matches a verified account email. Users affected can
+  still sign in with their password.
+
+1. **Back up** the database and copy the environment file:
+
+   ```bash
+   prod exec -T mysql \
+     sh -c 'exec mysqldump --user=root --password="$MYSQL_ROOT_PASSWORD" --single-transaction --routines --databases "$MYSQL_DATABASE" "$NOVELS_MYSQL_DATABASE"' \
+     > mysql-backup-before-explosion.sql
+   cp .env.production .env.production.v0.6.0
+   ```
+
+2. **Edit `.env.production`** (compare with `.env.production.example`):
+   - `AUTH_VERSION=v0.1.0`.
+   - `SPRING_PROFILES_ACTIVE=prod,albedo`, or remove the line to use that default.
+   - `APP_AUTH_CORS_ALLOWED_ORIGINS`: the frontend's public origin (scheme,
+     host and port), for example `https://albedo.example.com`.
+   - `APP_AUTH_CLIENT_SECRET`: at least 16 characters and not a development
+     value. The frontend build embeds it, so if you change it, rebuild the
+     frontend too.
+   - `ENCRYPT_SECRET` and `ENCRYPT_SALT`: long random values, not the
+     placeholders. Changing them only invalidates password reset links that
+     are still outstanding.
+
+   Check the result with `prod config -q`.
+
+3. **Deploy:**
+
+   ```bash
+   prod up --build -d auth-api      # add frontend if the client secret changed
+   prod ps
+   ```
+
+   If auth-api does not become healthy, read `prod logs auth-api`: the
+   production check names each setting it refuses.
+
+4. **Verify:** `curl -s "$AUTH_ISSUER/.well-known/openid-configuration"` returns
+   the discovery document, then sign in on the web app, the mobile app and
+   `albedo login`.
+
+To roll back, stop auth-api, restore `mysql-backup-before-explosion.sql`,
+restore `.env.production.v0.6.0` and run `prod up --build -d auth-api`.
+
 ## Local development getting started
 
-1. Clone the workspace using the Albedo manifest. The auth and novels source
-   repositories must be checked out at `backend/auth/` and `backend/novels/`,
-   with the frontend at `frontend/`.
+1. Clone the workspace using the Albedo manifest. The eXplosion (auth),
+   albedo-auth and novels repositories must be checked out at `backend/auth/`,
+   `backend/albedo-auth/` and `backend/novels/`, with the frontend at
+   `frontend/`.
 2. Copy `.env.example` to `.env` and adjust values for your local environment:
 
    ```bash
@@ -824,7 +890,8 @@ To roll back, restore `.env.production.v0.5.1` and run
 4. Verify the services:
    - MySQL is available on `localhost:3306`.
    - Auth API is available on `localhost:8080` (or `AUTH_HOST_PORT`). Its
-     container health check fetches the public JWKS at `/oauth2/jwks`, and
+     container health check calls the anonymous readiness probe
+     `/actuator/health/readiness`, and
      `novels-api` and `frontend` wait until it reports healthy.
    - Novels API is available on `localhost:8000`; its unauthenticated health
      endpoint is `http://localhost:8000/health`.
@@ -883,7 +950,10 @@ the services but does not delete Docker volumes.
 
 ### Auth API
 
-- `SPRING_PROFILES_ACTIVE`: Spring profile (default `dev`).
+- `SPRING_PROFILES_ACTIVE`: Spring profiles (default `dev,albedo`). The
+  `albedo` profile comes from the albedo-auth checkout at
+  `../backend/albedo-auth`, whose `config/` directory Compose mounts at
+  `/app/config`; without it auth registers no OAuth client.
 - `SPRING_DATASOURCE_URL`: JDBC URL pointing to MySQL.
 - `SPRING_DATASOURCE_USERNAME`: MySQL username.
 - `SPRING_DATASOURCE_PASSWORD`: MySQL password.
@@ -1085,7 +1155,7 @@ can sign in but novels answers `403` to manuscript changes.
   Lambda composition uses S3 for chapter content; this Compose stack uses the
   filesystem-backed adapter on the named local volume.
 - The production stack imports release assets directly from the public
-  `albedo-auth`, `albedo-novels`, and `albedo-fe` GitHub Releases. The manifest
+  `albedo-auth`, `eXplosion`, `albedo-novels`, and `albedo-fe` GitHub Releases. The manifest
   repository is private and is not part of the image build path.
 - Both Compose files are validated by `.github/workflows/ci.yml` without
   starting containers.
