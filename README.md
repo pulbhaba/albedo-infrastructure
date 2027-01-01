@@ -11,7 +11,9 @@ infrastructure.
 - **MySQL** (`mysql`, container `albedo-mysql`): Shared database server for the
   local stack. Auth data uses the `auth` schema and novel metadata uses the
   separate `novels` schema.
-- **Auth API** (`auth-api`): Java Spring Boot authentication service.
+- **Auth API** (`auth-api`): Java Spring Boot authentication service, built
+  from `../backend/albedo-auth` (a pinned eXplosion release plus Albedo's
+  configuration).
 - **Novels API** (`novels-api`): Local FastAPI server built from
   `../backend/novels`.
 - **Frontend** (`frontend`): Vue development server served from
@@ -868,10 +870,11 @@ restore `.env.production.v0.6.0` and run `prod up --build -d auth-api`.
 
 ## Local development getting started
 
-1. Clone the workspace using the Albedo manifest. The eXplosion (auth),
-   albedo-auth and novels repositories must be checked out at `backend/auth/`,
-   `backend/albedo-auth/` and `backend/novels/`, with the frontend at
-   `frontend/`.
+1. Clone the workspace using the Albedo manifest. The albedo-auth and novels
+   repositories must be checked out at `backend/albedo-auth/` and
+   `backend/novels/`, with the frontend at `frontend/`. eXplosion's source is
+   not needed: the auth image downloads the release named in
+   `backend/albedo-auth/EXPLOSION_VERSION`.
 2. Copy `.env.example` to `.env` and adjust values for your local environment:
 
    ```bash
@@ -1140,8 +1143,18 @@ can sign in but novels answers `403` to manuscript changes.
 ## Notes
 
 - The auth-api and novels-api build contexts use sibling repositories at
-  `../backend/auth` and `../backend/novels`. This keeps the Compose file outside
-  the service repositories.
+  `../backend/albedo-auth` and `../backend/novels`. This keeps the Compose file
+  outside the service repositories.
+- To run the local stack on unreleased eXplosion source, add an untracked
+  `docker-compose.override.yml` with the path of your eXplosion checkout:
+
+  ```yaml
+  services:
+    auth-api:
+      build:
+        context: ../../eXplosion
+        dockerfile: auth-api/Dockerfile
+  ```
 - Compose reads a local `.env` file when present. `.env.example` contains
   development-only placeholder credentials. Replace `MYSQL_ROOT_PASSWORD`,
   `SPRING_DATASOURCE_PASSWORD`, and `APP_AUTH_CLIENT_SECRET` before exposing the

@@ -8,3 +8,6 @@
 
 # Private keys, such as the production JWT signing key.
 *.pem
+
+# Personal changes to the local stack, such as building auth from source.
+docker-compose.override.yml

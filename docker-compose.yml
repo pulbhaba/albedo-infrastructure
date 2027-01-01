@@ -17,8 +17,8 @@ services:
 
   auth-api:
     build:
-      context: ../backend/auth
-      dockerfile: auth-api/Dockerfile
+      # The eXplosion release pinned in EXPLOSION_VERSION, plus Albedo's config.
+      context: ../backend/albedo-auth
     container_name: auth-api
     ports:
       - "${AUTH_HOST_PORT:-8080}:8080"
@@ -51,7 +51,8 @@ services:
       # relative to the working directory (/app) when none is configured. Keep
       # it in a volume so issued tokens survive container recreation.
       - auth-data:/app/data
-      # Albedo's configuration for eXplosion (the albedo-auth repository).
+      # The image already holds this configuration; the mount applies edits with
+      # a restart instead of a rebuild.
       - ../backend/albedo-auth/config:/app/config:ro
     depends_on:
       mysql:
